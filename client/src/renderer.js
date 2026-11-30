@@ -2,6 +2,24 @@ const environmentList = document.querySelector('#environment-list');
 const environmentEmpty = document.querySelector('#empty');
 const environmentDialog = document.querySelector('#environment-dialog');
 const environmentForm = document.querySelector('#environment-form');
+const pluginMarket = document.querySelector('#plugin-market');
+const pluginCatalogList = document.querySelector('#plugin-catalog-list');
+const pluginMarketSummary = document.querySelector('#plugin-market-summary');
+const pluginMarketSearch = document.querySelector('#plugin-market-search');
+const pluginWindowList = document.querySelector('#plugin-window-list');
+const pluginNumberInput = document.querySelector('#plugin-number-input');
+const pluginDownloadDirInput = document.querySelector('#plugin-download-dir');
+const pluginPromptInput = document.querySelector('#plugin-prompt');
+const pluginAutoEnhanceInput = document.querySelector('#plugin-auto-enhance');
+const pluginProgressList = document.querySelector('#plugin-progress-list');
+const pluginGallery = document.querySelector('#plugin-gallery');
+const pluginResultSummary = document.querySelector('#plugin-result-summary');
+const pluginDialog = document.querySelector('#plugin-dialog');
+const pluginForm = document.querySelector('#plugin-form');
+const pluginDocsDialog = document.querySelector('#plugin-docs-dialog');
+const archivedCountNode = document.querySelector('#archived-count');
+const archivedDrawerBody = document.querySelector('#archived-drawer-body');
+const keepPage = document.querySelector('#keep-page');
 const mcpPage = document.querySelector('#mcp-page');
 const mcpList = document.querySelector('#mcp-instance-list');
 const mcpEmpty = document.querySelector('#mcp-empty');
@@ -22,6 +40,214 @@ let mcpRefreshInFlight = null;
 let environmentRenderSignature = '';
 let mcpRenderSignature = '';
 let mcpOptionsSignature = '';
+
+// 插件市场与工作台状态
+let plugins = [];
+let activePluginId = 'multi-image-gen';
+let pluginMarketFilter = 'all';
+let pluginSearchQuery = '';
+let editingPluginId = null;
+const selectedPluginEnvIds = new Set();
+let openEnvironmentIds = new Set();
+let pluginGalleryItems = [];
+const pluginLiveProgress = new Map();
+let pluginRunning = false;
+let regionAlignConfig = null;
+
+// JS 控制台运行器状态（仿网页端 DevTools Console）
+const consoleOutputStream = document.querySelector('#console-output-stream');
+const consoleCodeInput = document.querySelector('#console-code-input');
+const consoleEnterToRunInput = document.querySelector('#console-enter-to-run');
+const consoleFilterInput = document.querySelector('#console-filter-input');
+const consoleSnippetSelect = document.querySelector('#console-snippet-select');
+const consoleRunStatus = document.querySelector('#console-run-status');
+let consoleEntries = [];
+let consoleLevelFilter = 'all';
+let consoleTextFilter = '';
+let lastConsoleReturnText = '';
+let consoleCommandHistory = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('gptSet.consoleHistory') || '[]');
+    return Array.isArray(saved) ? saved.filter((x) => typeof x === 'string').slice(-60) : [];
+  } catch {
+    return [];
+  }
+})();
+let consoleHistoryCursor = -1;
+let consoleDraftBeforeHistory = '';
+
+const BIZ_PROMO_SCRIPT = `;(async () => {
+  const CONFIG = {
+    seats: 5,
+    interval: 'month',          // 'month' | 'year'
+    promo: 'team-1-month-free',
+    enableLink: true,           // 开启 Stripe Link 付款方式 (supports_saved_payment_link)
+    country: 'GB',              // 'GB'(英区GBP) / 'DE'(欧区EUR) 结账页显示独立 Link 付款方式；设为 null 跟随账号原地区
+    currency: null,             // null = 按国家自动匹配货币；也可手动设 'GBP' / 'EUR' / 'USD'
+    uiMode: 'hosted',           // 'hosted' = pay.openai.com 长链接 | 'custom' = 站内 /checkout 页面
+    copyLink: true,
+    openCheckout: true
+  };
+  const FX = {
+    US: 'USD', JP: 'JPY', GB: 'GBP', CA: 'CAD', AU: 'AUD', NZ: 'NZD', CH: 'CHF',
+    SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK', HU: 'HUF', TR: 'TRY',
+    IL: 'ILS', AE: 'AED', SA: 'SAR', ZA: 'ZAR', IN: 'INR', KR: 'KRW', SG: 'SGD',
+    HK: 'HKD', TW: 'TWD', TH: 'THB', MY: 'MYR', ID: 'IDR', PH: 'PHP', VN: 'VND',
+    BR: 'BRL', MX: 'MXN', AR: 'ARS', CL: 'CLP', CO: 'COP', CN: 'CNY',
+    DE: 'EUR', FR: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', IE: 'EUR', PT: 'EUR',
+    AT: 'EUR', BE: 'EUR', FI: 'EUR', GR: 'EUR', LU: 'EUR', SK: 'EUR', SI: 'EUR',
+    EE: 'EUR', LV: 'EUR', LT: 'EUR', MT: 'EUR', CY: 'EUR', HR: 'EUR'
+  };
+  const log = function () { console.log.apply(console, ['[biz-promo]'].concat([].slice.call(arguments))); };
+  const bad = function (m, x) { console.error('[biz-promo] ' + m, x || ''); };
+  const pickLink = function (d) {
+    const raw = d.url || d.stripe_hosted_url || d.checkout_url || d.hosted_checkout_url || '';
+    let link = String(raw || '');
+    if (!link && d.checkout_session_id) {
+      const id = String(d.checkout_session_id);
+      link = /^cs_/.test(id)
+        ? 'https://pay.openai.com/c/pay/' + id
+        : location.origin + '/checkout/openai_llc/' + id;
+    }
+    if (link && link.charAt(0) === '/') link = location.origin + link;
+    return link;
+  };
+  const copyText = async function (text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  };
+  try {
+    const sess = await (await fetch('/api/auth/session', { credentials: 'include' })).json();
+    if (!sess || !sess.accessToken) { bad('Not logged in. Open chatgpt.com and sign in first.'); return null; }
+    const H = {
+      Authorization: 'Bearer ' + sess.accessToken,
+      'ChatGPT-Account-Id': (sess.account && sess.account.id) || ''
+    };
+    const api = function (p, opt) {
+      opt = opt || {};
+      return fetch(p, {
+        credentials: 'include',
+        method: opt.method || 'GET',
+        headers: Object.assign({}, H, opt.headers || {}),
+        body: opt.body
+      });
+    };
+    const me = await (await api('/backend-api/me')).json();
+    const who = String(me.name || (me.email || '').split('@')[0] || 'My').trim();
+    const accountCountry = String(me.country || 'US').toUpperCase();
+    const accountCurrency = FX[accountCountry] || 'USD';
+    let country = String(CONFIG.country || accountCountry).toUpperCase();
+    let currency = CONFIG.currency || FX[country] || 'USD';
+
+    const cc = await (await api('/backend-api/promo_campaign/check_coupon?coupon=' +
+      encodeURIComponent(CONFIG.promo) + '&is_coupon_from_query_param=false')).json();
+    if (cc.state !== 'eligible') { bad('This account is not eligible for the promo. Stopped.', cc); return cc; }
+    log('account=' + who + ' accountCountry=' + accountCountry + ' targetBilling=' + country + '/' + currency + ' linkPay=' + Boolean(CONFIG.enableLink) + ' coupon=eligible');
+
+    const buildBody = function (ctry, curr, withLinkFlag) {
+      const b = {
+        entry_point: 'pricing_page',
+        plan_name: 'chatgptteamplan',
+        team_plan_data: {
+          workspace_name: who + ' workspace',
+          price_interval: CONFIG.interval,
+          seat_quantity: Math.max(2, Number(CONFIG.seats) || 5)
+        },
+        promo_campaign: { promo_campaign_id: CONFIG.promo, is_coupon_from_query_param: false },
+        billing_details: { country: ctry, currency: curr },
+        checkout_ui_mode: CONFIG.uiMode === 'hosted' ? 'hosted' : 'custom',
+        checkout_source: 'chatgpt_web_merged',
+        cancel_url: location.origin + '/?cta_tab=business&highlight_plan=team#pricing',
+        purchase_attempt_id: crypto.randomUUID()
+      };
+      if (withLinkFlag) {
+        b.supports_saved_payment_link = true;
+      }
+      if (b.checkout_ui_mode === 'custom') {
+        b.checkout_appearance = 'light';
+      }
+      return b;
+    };
+
+    const postCheckout = async function (b) {
+      const r = await api('/backend-api/payments/checkout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(b)
+      });
+      const json = await r.json().catch(function () { return {}; });
+      return { res: r, d: json, body: b };
+    };
+
+    let attempt = await postCheckout(buildBody(country, currency, Boolean(CONFIG.enableLink)));
+    if (!attempt.res.ok && (country !== accountCountry || currency !== accountCurrency)) {
+      const errStr = JSON.stringify(attempt.d.detail || attempt.d.error || attempt.d || '');
+      if (/country|currency/i.test(errStr)) {
+        log('Billing region locked to account country, retrying with ' + accountCountry + '/' + accountCurrency + ' + Link enabled…');
+        country = accountCountry;
+        currency = accountCurrency;
+        attempt = await postCheckout(buildBody(country, currency, Boolean(CONFIG.enableLink)));
+      }
+    }
+    if (!attempt.res.ok && CONFIG.enableLink && attempt.body.checkout_ui_mode === 'hosted') {
+      const errStr = JSON.stringify(attempt.d.detail || attempt.d.error || attempt.d || '');
+      if (/supports_saved_payment_link|extra_forbidden|unprocessable/i.test(errStr)) {
+        log('Retrying hosted checkout without extra Link flag (keeping Link-supported region ' + country + '/' + currency + ')…');
+        attempt = await postCheckout(buildBody(country, currency, false));
+      }
+    }
+
+    const { res, d, body } = attempt;
+    if (!res.ok) {
+      const msg = JSON.stringify(d.detail || d.error || d || '');
+      if (msg.indexOf('Billing country') >= 0) bad('Billing country mismatch. Set CONFIG.country = null (account country=' + accountCountry + ')');
+      else if (msg.indexOf('minimum of 2 seats') >= 0) bad('At least 2 seats required.');
+      else bad('Checkout failed ' + res.status, msg.slice(0, 300));
+      return d;
+    }
+    const link = pickLink(d);
+    const promoOk = !!d.promo_campaign;
+    console.table([{
+      session: d.checkout_session_id,
+      mode: d.checkout_ui_mode || body.checkout_ui_mode,
+      link_pay: Boolean(CONFIG.enableLink),
+      promo: promoOk ? (d.promo_campaign.promo_campaign_id || 'applied') : 'NOT APPLIED',
+      seats: body.team_plan_data.seat_quantity,
+      interval: CONFIG.interval,
+      billing: country + '/' + currency,
+      manual_approval: d.requires_manual_approval,
+      link_chars: link.length
+    }]);
+    log('LINK: ' + link);
+    if (CONFIG.copyLink && link) {
+      const ok = await copyText(link);
+      log(ok ? 'link copied to clipboard' : 'clipboard blocked - copy the LINK line above manually');
+    }
+    if (!promoOk) { bad('Server dropped the promo (promo_campaign is null). Account/region not eligible for this entry point.'); return d; }
+    log('OK. Checkout should show Link payment method + total due today = 0.');
+    if (CONFIG.openCheckout && link) setTimeout(function () { location.href = link; }, 180);
+    return link;
+  } catch (e) {
+    bad('Script error: ' + ((e && e.message) || e), e);
+    throw e;
+  }
+})();`;
+
+const CONSOLE_SNIPPETS = {
+  'biz-promo': BIZ_PROMO_SCRIPT,
+  'page-info': "console.log('当前标题:', document.title);\n({\n  title: document.title,\n  url: location.href,\n  readyState: document.readyState,\n  messages: $$('[data-message-author-role]').length,\n  images: $$('img').length\n})",
+  'auth-session': "const res = await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store' });\nconst data = await res.json();\nconsole.log('登录账号:', data?.user?.email || '未登录');\ndata",
+  'chat-messages': "$$('[data-message-author-role]').map((el, idx) => ({\n  index: idx + 1,\n  role: el.getAttribute('data-message-author-role'),\n  preview: (el.innerText || '').trim().slice(0, 120)\n}))",
+  'generated-images': "$$('img')\n  .filter((img) => Math.max(img.naturalWidth || 0, img.width || 0) >= 380)\n  .map((img, idx) => ({\n    index: idx + 1,\n    size: `${img.naturalWidth}x${img.naturalHeight}`,\n    src: img.currentSrc || img.src\n  }))",
+  'storage-keys': "console.log('非 HttpOnly Cookie:', document.cookie || '(空)');\nObject.fromEntries(\n  Object.keys(localStorage).slice(0, 25).map((k) => [k, String(localStorage.getItem(k)).slice(0, 80)])\n)",
+  'fill-composer': "const box = $('#prompt-textarea') || $('[contenteditable=\"true\"]') || $('textarea');\nif (!box) throw new Error('未找到当前页面的对话输入框');\nbox.focus();\ndocument.execCommand('selectAll', false, null);\ndocument.execCommand('insertText', false, '你好！这是通过 JS 控制台插件注入的测试消息。');\n'已成功填入输入框'",
+};
+
 const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
 
 const formatTime = (value) => {
@@ -29,6 +255,13 @@ const formatTime = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '未知';
   return dateTimeFormatter.format(date);
+};
+
+const formatBytes = (bytes) => {
+  const num = Number(bytes) || 0;
+  if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+  if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${num} B`;
 };
 
 function escapeHtml(value) {
@@ -54,8 +287,16 @@ function mcpField(name) {
   return mcpForm.elements.namedItem(name);
 }
 
+function pluginField(name) {
+  return pluginForm?.elements.namedItem(name);
+}
+
 function getMcpInstance(id) {
   return mcpInstances.find((item) => String(item.id) === String(id));
+}
+
+function getActivePlugin() {
+  return plugins.find((p) => p.id === activePluginId) || plugins.find((p) => p.installed) || plugins[0] || null;
 }
 
 function mcpEndpoint(instance) {
@@ -71,9 +312,462 @@ function logText(logs, emptyText) {
   return logs ? String(logs) : emptyText;
 }
 
+function syncNumberInputFromSelection() {
+  if (!pluginNumberInput) return;
+  const numbers = [];
+  environments.forEach((env, index) => {
+    if (selectedPluginEnvIds.has(env.id)) numbers.push(index + 1);
+  });
+  pluginNumberInput.value = numbers.join(', ');
+}
+
+function renderPluginCatalog() {
+  if (!pluginCatalogList) return;
+  const installedCount = plugins.filter((p) => p.installed).length;
+  if (pluginMarketSummary) {
+    pluginMarketSummary.textContent = `已安装 ${installedCount} / 共 ${plugins.length} 个插件 · 支持自建与导入`;
+  }
+
+  document.querySelectorAll('.plugin-filter-btn').forEach((btn) => {
+    const f = btn.dataset.pluginFilter;
+    btn.classList.toggle('active', f === pluginMarketFilter);
+    if (f === 'all') btn.textContent = `全部 (${plugins.length})`;
+    else if (f === 'installed') btn.textContent = `已安装 (${installedCount})`;
+    else if (f === 'market') btn.textContent = `未安装 (${plugins.length - installedCount})`;
+  });
+
+  const q = pluginSearchQuery.trim().toLocaleLowerCase();
+  const filtered = plugins.filter((plugin) => {
+    if (pluginMarketFilter === 'installed' && !plugin.installed) return false;
+    if (pluginMarketFilter === 'market' && plugin.installed) return false;
+    if (!q) return true;
+    return [plugin.name, plugin.category, plugin.description, plugin.author]
+      .some((v) => String(v || '').toLocaleLowerCase().includes(q));
+  });
+
+  if (!filtered.length) {
+    pluginCatalogList.innerHTML = '<div class="plugin-gallery-empty">没有匹配的插件，可点击右上角「+ 新增插件」或「📥 导入插件」添加。</div>';
+    return;
+  }
+
+  const currentPlugin = getActivePlugin();
+  pluginCatalogList.innerHTML = filtered.map((plugin) => {
+    const isSelected = currentPlugin?.id === plugin.id;
+    return `
+      <article class="plugin-card${isSelected ? ' active' : ''}" data-select-plugin="${escapeHtml(plugin.id)}">
+        <div class="plugin-card-top">
+          <span class="plugin-badge${plugin.installed ? '' : ' uninstalled'}">
+            ${plugin.installed ? '已安装' : '未安装'} · v${escapeHtml(plugin.version)}
+          </span>
+          <span class="plugin-tag">${escapeHtml(plugin.category)} · ${plugin.builtin ? '官方' : '自定义'}</span>
+        </div>
+        <h3>${escapeHtml(plugin.icon || '🧩')} ${escapeHtml(plugin.name)}</h3>
+        <p>${escapeHtml(plugin.description)}</p>
+        <div class="plugin-card-actions">
+          ${plugin.installed
+            ? `<button type="button" class="primary small" data-plugin-action="open" data-id="${escapeHtml(plugin.id)}">${isSelected ? '当前工作台' : '打开工作台'}</button>
+               <button type="button" class="secondary small" data-plugin-action="edit" data-id="${escapeHtml(plugin.id)}">编辑</button>
+               <button type="button" class="secondary small" data-plugin-action="export" data-id="${escapeHtml(plugin.id)}">导出</button>
+               <button type="button" class="secondary small danger" data-plugin-action="uninstall" data-id="${escapeHtml(plugin.id)}">${plugin.builtin ? '停用' : '删除'}</button>`
+            : `<button type="button" class="primary small" data-plugin-action="install" data-id="${escapeHtml(plugin.id)}">＋ 安装启用</button>
+               <button type="button" class="secondary small" data-plugin-action="export" data-id="${escapeHtml(plugin.id)}">导出</button>`
+          }
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
+  if (!plugin) return;
+  const titleEl = document.querySelector('#workbench-plugin-title');
+  const badgeEl = document.querySelector('#workbench-plugin-badge');
+  const descEl = document.querySelector('#workbench-plugin-desc');
+  const dirLabel = document.querySelector('#workbench-dir-label');
+  const promptSection = document.querySelector('#workbench-prompt-section');
+  const promptLabel = document.querySelector('#workbench-prompt-label');
+  const enhanceWrap = document.querySelector('#workbench-enhance-wrap');
+  const runGenBtn = document.querySelector('#plugin-run-generate');
+  const runDlBtn = document.querySelector('#plugin-run-download-only');
+  const copyAllTokensBtn = document.querySelector('#plugin-copy-all-tokens');
+  const copyAllJsonBtn = document.querySelector('#plugin-copy-all-json');
+
+  if (titleEl) titleEl.textContent = `${plugin.icon || '🧩'} ${plugin.name}`;
+  if (badgeEl) {
+    badgeEl.textContent = `${plugin.installed ? '已启用' : '未安装'} · v${plugin.version} · ${plugin.category}`;
+    badgeEl.classList.toggle('uninstalled', !plugin.installed);
+  }
+  if (descEl) descEl.textContent = plugin.description;
+
+  const openBridgeExtBtn = document.querySelector('#workbench-open-bridge-ext');
+  const dirSection = document.querySelector('#workbench-dir-section');
+  const regionSection = document.querySelector('#workbench-region-section');
+  const consoleSection = document.querySelector('#workbench-console-section');
+  const gallerySection = document.querySelector('#workbench-gallery-section');
+
+  const isJsConsole = plugin.type === 'js-console';
+  const isImageBridge = plugin.type === 'image-bridge';
+  const isRegionAlign = plugin.type === 'region-align';
+  const isTokenExport = plugin.type === 'token-export';
+  const isInspect = plugin.type === 'session-inspect' || plugin.type === 'custom-script';
+  const isChat = plugin.type === 'chat-broadcast';
+  const isPipeline = plugin.type === 'prompt-pipeline';
+
+  if (openBridgeExtBtn) openBridgeExtBtn.hidden = !isImageBridge;
+  if (consoleSection) consoleSection.hidden = !isJsConsole;
+  if (regionSection) regionSection.hidden = !isRegionAlign;
+  if (dirSection) dirSection.hidden = isJsConsole || isRegionAlign;
+  if (gallerySection) gallerySection.hidden = isJsConsole;
+
+  if (isRegionAlign) {
+    renderRegionAlignForm();
+  }
+
+  if (isJsConsole) {
+    if (promptSection) promptSection.hidden = true;
+    if (syncPrompt && consoleCodeInput && !consoleCodeInput.value.trim()) {
+      const seed = plugin.customScript || plugin.defaultPrompt || '';
+      if (seed) consoleCodeInput.value = seed;
+    }
+    renderConsoleOutput();
+    return;
+  }
+
+  if (dirLabel) {
+    if (isTokenExport) {
+      dirLabel.textContent = '2. 导出文件保存目录（自动生成含 "accessToken" 的 JSON 与纯文本 TXT）';
+    } else if (isImageBridge) {
+      dirLabel.textContent = '2. 捕获图片同步归档目录（自动将选中环境 MCP 收件箱 .chatgpt-image-inbox 图片复制到此目录）';
+    } else {
+      dirLabel.textContent = '2. 自定义图片/结果下载地址（保存目录）';
+    }
+  }
+  if (promptSection) promptSection.hidden = false;
+  if (pluginPromptInput) pluginPromptInput.hidden = isTokenExport || isImageBridge || isRegionAlign;
+  if (enhanceWrap) enhanceWrap.hidden = isInspect || isChat || isTokenExport || isImageBridge || isRegionAlign;
+  if (runDlBtn) {
+    runDlBtn.hidden = isInspect || isChat;
+    runDlBtn.textContent = isTokenExport
+      ? '⚡ 仅静默提取（不自动打开未登录窗口）'
+      : isImageBridge
+        ? '🔌 从选中环境卸载停用桥接扩展'
+        : isRegionAlign
+          ? '🔌 解除选中窗口动态时区覆盖'
+          : '⬇ 仅从选中窗口下载当前最新原图';
+  }
+  if (copyAllTokensBtn) copyAllTokensBtn.hidden = !isTokenExport;
+  if (copyAllJsonBtn) copyAllJsonBtn.hidden = !isTokenExport;
+
+  if (promptLabel) {
+    if (isTokenExport) promptLabel.textContent = '3. 一键批量提取与导出（自动读取所选账号的 /api/auth/session 并保存文件）';
+    else if (isImageBridge) promptLabel.textContent = '3. 图片桥接扩展注入与 MCP 收件箱同步（按所选环境启用/卸载扩展并拉取已捕获原图）';
+    else if (isRegionAlign) promptLabel.textContent = '3. 批量检测出口 IP 并对齐时区（无需打开窗口即可通过环境代理识别时区，已打开窗口将实时热更新）';
+    else if (isInspect) promptLabel.textContent = '3. 巡检备注 / 脚本执行（无需输入提示词，直接点击下方按钮执行）';
+    else if (isChat) promptLabel.textContent = '3. 输入要群发到各窗口的提问文本';
+    else if (isPipeline) promptLabel.textContent = '3. 输入多步接力提示词（使用 --- 分隔每一步，最后一步自动触发原图下载）';
+    else promptLabel.textContent = '3. 输入发送文本（生图提示词，支持发送到任意勾选编号窗口）';
+  }
+
+  if (runGenBtn) {
+    if (isTokenExport) runGenBtn.textContent = '🔑 一键导出选中账号的 accessToken';
+    else if (isImageBridge) runGenBtn.textContent = '🌉 为选中环境启用桥接扩展并同步收件箱图片';
+    else if (isRegionAlign) runGenBtn.textContent = '🌐 立即识别选中环境出口 IP 并对齐时区';
+    else if (isInspect) runGenBtn.textContent = '🔍 立即巡检选中窗口并采集状态快照';
+    else if (isChat) runGenBtn.textContent = '🚀 群发文本到选中窗口并采集回复快照';
+    else if (isPipeline) runGenBtn.textContent = '🚀 启动多步接力工作流并自动下载原图';
+    else runGenBtn.textContent = '🚀 发送到选中窗口并自动下载原图';
+  }
+
+  if (syncPrompt && pluginPromptInput) {
+    pluginPromptInput.value = plugin.defaultPrompt || '';
+    if (pluginAutoEnhanceInput) pluginAutoEnhanceInput.checked = plugin.autoEnhance !== false;
+  }
+}
+
+function renderPluginWorkbench({ syncPrompt = false } = {}) {
+  if (!pluginMarket) return;
+  renderPluginCatalog();
+  const activePlugin = getActivePlugin();
+  if (activePlugin) {
+    activePluginId = activePlugin.id;
+    updateWorkbenchHeaderForPlugin(activePlugin, { syncPrompt });
+  }
+
+  const archivedEnvs = environments.filter((env) => Boolean(env.archived));
+  if (archivedCountNode) archivedCountNode.textContent = String(archivedEnvs.length);
+  if (archivedDrawerBody) {
+    archivedDrawerBody.innerHTML = archivedEnvs.length
+      ? archivedEnvs.map((env) => `
+          <div class="archived-mini-card">
+            <div style="min-width:0;flex:1;">
+              <strong title="${escapeHtml(env.name)}">${escapeHtml(env.name)}</strong>
+              <small>${escapeHtml(formatTime(env.lastOpenedAt))}</small>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="secondary small" data-action="archive" data-id="${escapeHtml(env.id)}">恢复</button>
+              <button type="button" class="secondary small danger" data-action="delete" data-id="${escapeHtml(env.id)}">删除</button>
+            </div>
+          </div>
+        `).join('')
+      : '<p class="muted-text">当前没有已归档环境。</p>';
+  }
+
+  if (selectedPluginEnvIds.size === 0 && environments.length > 0 && !pluginNumberInput?.dataset.touched) {
+    const opened = environments.filter((env) => openEnvironmentIds.has(env.id));
+    if (opened.length) opened.forEach((env) => selectedPluginEnvIds.add(env.id));
+    else selectedPluginEnvIds.add(environments[0].id);
+    syncNumberInputFromSelection();
+  }
+
+  if (pluginWindowList) {
+    pluginWindowList.innerHTML = environments.length
+      ? environments.map((env, idx) => {
+          const num = idx + 1;
+          const isSelected = selectedPluginEnvIds.has(env.id);
+          const isOpen = openEnvironmentIds.has(env.id);
+          return `
+            <label class="window-chip${isSelected ? ' selected' : ''}" data-env-id="${escapeHtml(env.id)}">
+              <input type="checkbox" data-plugin-env-id="${escapeHtml(env.id)}" ${isSelected ? 'checked' : ''} />
+              <div class="window-chip-info">
+                <div class="window-chip-title">
+                  <span class="env-index-badge">#${num}</span>
+                  <span class="window-chip-name" title="${escapeHtml(env.name)}">${escapeHtml(env.name)}</span>
+                </div>
+                <div class="window-chip-state${isOpen ? ' open' : ''}">
+                  ${activePlugin?.type === 'image-bridge'
+                    ? (env.imageBridgeEnabled === false || !activePlugin.installed
+                      ? '⚪ 桥接已停用'
+                      : isOpen
+                        ? '🟢 已打开窗口 · 桥接已注入'
+                        : '🟢 桥接已启用（打开环境自动挂载）')
+                    : activePlugin?.type === 'region-align'
+                      ? `${env.lastRegionInfo?.countryCode ? `🟢 ${escapeHtml(env.lastRegionInfo.countryCode)} · ` : (isOpen ? '🟢 ' : '⚪ ')}${escapeHtml(env.timezone || 'Asia/Shanghai')} (${escapeHtml(env.locale || 'zh-CN')})`
+                      : activePlugin?.type === 'js-console'
+                      ? (isOpen ? '🟢 已打开 · 可即时执行 JS' : '⚪ 未打开（运行时自动打开）')
+                      : isOpen
+                        ? '🟢 已打开窗口'
+                        : activePlugin?.type === 'token-export'
+                          ? '⚪ 未打开（优先静默提取）'
+                          : '⚪ 未打开（执行时自动打开）'}
+                </div>
+              </div>
+            </label>
+          `;
+        }).join('')
+      : '<p class="muted-text">还没有浏览器环境，请先点击右上角「+ 新建环境」。</p>';
+  }
+
+  renderPluginGallery();
+}
+
+function renderPluginProgress() {
+  if (!pluginProgressList) return;
+  if (pluginLiveProgress.size === 0) {
+    pluginProgressList.hidden = true;
+    pluginProgressList.innerHTML = '';
+    return;
+  }
+  pluginProgressList.hidden = false;
+  pluginProgressList.innerHTML = [...pluginLiveProgress.values()].map((item) => `
+    <div class="progress-item${item.error ? ' error' : ''}">
+      <span><strong>#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong></span>
+      <span>${escapeHtml(item.status)}</span>
+    </div>
+  `).join('');
+}
+
+function renderPluginGallery() {
+  if (!pluginGallery) return;
+  if (!pluginGalleryItems.length) {
+    pluginGallery.innerHTML = '<div class="plugin-gallery-empty">在左侧插件市场选择插件、勾选目标窗口编号并点击执行，返回的原图与结果将展示在此处。</div>';
+    return;
+  }
+  pluginGallery.innerHTML = pluginGalleryItems.map((item) => {
+    if (!item.ok) {
+      return `
+        <article class="gallery-card">
+          <div class="gallery-meta">
+            <strong>#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <p class="inline-error">执行失败：${escapeHtml(item.error || '未知错误')}</p>
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'region-align') {
+      const badgeClass = item.cleared ? 'plugin-badge uninstalled' : 'plugin-badge';
+      const badgeText = item.cleared ? '已解除覆盖' : '时区已对齐';
+      const regionTag = item.cleared
+        ? '默认'
+        : [item.countryCode, item.city].filter(Boolean).join(' · ') || `${item.latencyMs || 0}ms`;
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
+            <span class="plugin-tag">${escapeHtml(regionTag)}</span>
+          </div>
+          <div class="gallery-meta">
+            <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>代理通道：<code>${escapeHtml(item.proxy || '跟随系统')}</code></div>
+            ${item.cleared ? '' : `<div>出口 IP：<code>${escapeHtml(item.ip || '未知')}</code>${item.apiHost ? ` · 接口 ${escapeHtml(item.apiHost)} (${escapeHtml(String(item.latencyMs || 0))}ms)` : ''}</div>`}
+            <div>生效区域：<code>${escapeHtml(item.timezone || 'Asia/Shanghai')}</code> · <code>${escapeHtml(item.locale || 'zh-CN')}</code></div>
+            ${item.verifiedInWindow ? `<div>窗口内核实测：<code>${escapeHtml(item.verifiedInWindow)}</code> ✅</div>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'js-console') {
+      const statusBadge = item.isError ? 'plugin-badge uninstalled' : 'plugin-badge';
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="${statusBadge}">${item.isError ? '执行异常' : 'JS 已执行'}</span>
+            <span class="plugin-tag">${escapeHtml(String(item.durationMs || 0))}ms</span>
+          </div>
+          <div class="gallery-meta">
+            <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>代码：<code>${escapeHtml(String(item.code || '').slice(0, 80))}</code></div>
+            <div class="token-preview-box">
+              <code>${escapeHtml(item.isError ? item.errorText : String(item.resultText ?? 'undefined'))}</code>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'image-bridge') {
+      const badgeClass = item.bridgeEnabled ? 'plugin-badge' : 'plugin-badge uninstalled';
+      const badgeText = item.bridgeEnabled ? '桥接已启用' : '桥接已停用';
+      const mcpBadge = `${item.mcpName || '未绑定 MCP'}${item.mcpRunning ? ' · 运行中' : ''}`;
+      return `
+        <article class="gallery-card token-card">
+          ${item.dataUrl ? `
+            <div class="gallery-thumb-wrap">
+              <img src="${escapeHtml(item.dataUrl)}" alt="${escapeHtml(item.fileName)}" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}" title="点击查看已捕获原图" />
+            </div>
+          ` : ''}
+          <div class="token-card-head">
+            <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
+            <span class="plugin-tag">${escapeHtml(mcpBadge)}</span>
+          </div>
+          <div class="gallery-meta">
+            <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>收件箱图片：共 ${escapeHtml(String(item.capturedCount || 0))} 张${item.syncedCount ? `（本次同步 ${escapeHtml(String(item.syncedCount))} 张）` : ''}</div>
+            <div>捕获端点：<code>${escapeHtml(item.captureEndpoint || '—')}</code></div>
+            <div>详情：${escapeHtml(item.prompt || '')}</div>
+            ${item.inboxDir ? `<div class="gallery-path" title="${escapeHtml(item.inboxDir)}">${escapeHtml(item.inboxDir)}</div>` : ''}
+          </div>
+          <div class="gallery-actions token-actions">
+            ${item.filePath ? `<button type="button" class="primary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">查看最新捕获图</button>` : ''}
+            ${item.inboxDir ? `<button type="button" class="secondary small" data-gallery-action="open-file" data-path="${escapeHtml(item.inboxDir)}">打开收件箱目录</button>` : ''}
+            ${item.filePath ? `<button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">归档文件夹</button>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'token-export') {
+      const sourceLabel = item.source === 'open-window'
+        ? '活动窗口'
+        : item.source === 'partition-session'
+          ? '静默提取'
+          : '窗口同步';
+      const expiresText = item.expires ? formatTime(item.expires) : '默认会话周期';
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="plugin-badge">有效 Token</span>
+            <span class="plugin-tag">${escapeHtml(sourceLabel)}</span>
+          </div>
+          <div class="gallery-meta">
+            <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>账号：${escapeHtml(item.email || item.environmentName)}</div>
+            <div>过期：${escapeHtml(expiresText)}</div>
+            <div class="token-preview-box" title="已脱敏显示，点击下方按钮复制完整 accessToken">
+              <code>"accessToken": "${escapeHtml(item.tokenPreview || '••••••')}"</code>
+            </div>
+            ${item.filePath ? `<div class="gallery-path" title="${escapeHtml(item.filePath)}">${escapeHtml(item.filePath)}</div>` : ''}
+          </div>
+          <div class="gallery-actions token-actions">
+            <button type="button" class="primary small" data-gallery-action="copy-token" data-record-id="${escapeHtml(item.id)}">复制 Token</button>
+            <button type="button" class="secondary small" data-gallery-action="copy-token-json" data-record-id="${escapeHtml(item.id)}">复制 JSON</button>
+            ${item.filePath ? `<button type="button" class="secondary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">打开文件</button>` : ''}
+            ${item.filePath ? `<button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">文件夹</button>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    return `
+      <article class="gallery-card">
+        <div class="gallery-thumb-wrap">
+          <img src="${escapeHtml(item.dataUrl)}" alt="${escapeHtml(item.fileName)}" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}" title="点击查看原图" />
+        </div>
+        <div class="gallery-meta">
+          <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+          <div>插件：${escapeHtml(item.pluginName || '多窗口 AI 生图')}</div>
+          <div>文件：${escapeHtml(item.fileName)} (${escapeHtml(formatBytes(item.fileSize))})</div>
+          <div>详情：${escapeHtml(item.prompt || '当前最新图')}</div>
+          <div class="gallery-path" title="${escapeHtml(item.filePath)}">${escapeHtml(item.filePath)}</div>
+        </div>
+        <div class="gallery-actions">
+          <button type="button" class="primary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">查看原图</button>
+          <button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">打开所在文件夹</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+async function refreshPluginState({ quiet = false, syncPrompt = false } = {}) {
+  if (!window.gptSet.getPluginState) return;
+  try {
+    const state = await window.gptSet.getPluginState();
+    if (state?.downloadDir && pluginDownloadDirInput && !pluginDownloadDirInput.matches(':focus')) {
+      pluginDownloadDirInput.value = state.downloadDir;
+    }
+    if (Array.isArray(state?.plugins)) {
+      plugins = state.plugins;
+    }
+    openEnvironmentIds = new Set(Array.isArray(state?.openEnvironmentIds) ? state.openEnvironmentIds : []);
+    if (Array.isArray(state?.history) && state.history.length && pluginGalleryItems.length === 0) {
+      pluginGalleryItems = state.history;
+    }
+    renderPluginWorkbench({ syncPrompt });
+  } catch (error) {
+    if (!quiet) message(errorText(error), true);
+  }
+}
+
+function openPluginDialog(plugin = null) {
+  if (!pluginDialog || !pluginForm) return;
+  editingPluginId = plugin?.id || null;
+  pluginForm.reset();
+  document.querySelector('#plugin-dialog-title').textContent = plugin ? `编辑插件：${plugin.name}` : '新增自定义插件';
+  pluginField('name').value = plugin?.name || '';
+  pluginField('icon').value = plugin?.icon || '⚡';
+  pluginField('category').value = plugin?.category || '自定义工作流';
+  pluginField('type').value = plugin?.type || 'image-gen';
+  pluginField('version').value = plugin?.version || '1.0.0';
+  pluginField('description').value = plugin?.description || '';
+  pluginField('defaultPrompt').value = plugin?.defaultPrompt || '';
+  pluginField('customScript').value = plugin?.customScript || '';
+  pluginField('autoEnhance').checked = plugin ? plugin.autoEnhance !== false : true;
+  document.querySelector('#plugin-custom-script-wrap').hidden = !['custom-script', 'js-console'].includes(plugin?.type || 'image-gen');
+  pluginDialog.showModal();
+  pluginField('name').focus();
+}
+
 function renderEnvironments() {
+  const isArchivedTab = currentView === 'environments' && filter === 'archived';
+  if (pluginMarket) pluginMarket.hidden = !isArchivedTab;
+
+  if (isArchivedTab) {
+    environmentEmpty.hidden = true;
+    environmentList.hidden = true;
+    renderPluginWorkbench();
+    return;
+  }
+
+  environmentList.hidden = currentView !== 'environments';
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-  const inFilter = environments.filter((env) => Boolean(env.archived) === (filter === 'archived'));
+  const inFilter = environments.filter((env) => !env.archived);
   const shown = inFilter.filter((env) => {
     if (!normalizedQuery) return true;
     const boundMcp = env.mcpInstanceId ? getMcpInstance(env.mcpInstanceId) : null;
@@ -85,6 +779,7 @@ function renderEnvironments() {
     filter,
     searchQuery,
     shown,
+    [...openEnvironmentIds].sort(),
     mcpInstances.map((instance) => [instance.id, instance.name, instance.running, instance.port]),
   ]);
   if (signature === environmentRenderSignature) return;
@@ -96,26 +791,31 @@ function renderEnvironments() {
     emptyTitle.textContent = '没有匹配的环境';
     emptyDescription.textContent = '换个关键词，或清空搜索条件。';
   } else {
-    emptyTitle.textContent = filter === 'archived' ? '还没有已归档环境' : '还没有浏览器环境';
+    emptyTitle.textContent = '还没有浏览器环境';
     emptyDescription.textContent = '创建一个环境，在独立窗口中手动登录你的 GPT 账号。';
   }
   environmentList.innerHTML = shown.map((env) => {
+    const globalIndex = environments.findIndex((item) => item.id === env.id) + 1;
     const boundMcp = env.mcpInstanceId ? getMcpInstance(env.mcpInstanceId) : null;
     const mcpDescription = boundMcp
       ? `${boundMcp.name} · ${boundMcp.running ? '运行中' : '已停止'} · ${mcpEndpoint(boundMcp)}`
       : env.mcpInstanceId ? '绑定的 MCP 实例已不存在' : '未绑定';
     return `
       <article class="card">
-        <h2 title="${escapeHtml(env.name)}">${escapeHtml(env.name)}</h2>
+        <div class="card-head-row">
+          <span class="env-index-badge">#${globalIndex}</span>
+          <h2 title="${escapeHtml(env.name)}">${escapeHtml(env.name)}</h2>
+        </div>
         <p class="url" title="${escapeHtml(env.baseUrl)}">${escapeHtml(env.baseUrl)}</p>
         <div class="meta">
           最后打开：${escapeHtml(formatTime(env.lastOpenedAt))}<br>
           代理：${env.proxy ? escapeHtml(env.proxy) : '跟随系统'}<br>
-          MCP：<span title="${escapeHtml(mcpDescription)}">${escapeHtml(boundMcp?.name || (env.mcpInstanceId ? '绑定失效' : '未绑定'))}</span><br>
-          会话：独立 partition
+          区域：${env.lastRegionInfo?.countryCode ? `${escapeHtml(env.lastRegionInfo.countryCode)} · ` : ''}${escapeHtml(env.timezone || 'Asia/Shanghai')} (${escapeHtml(env.locale || 'zh-CN')})<br>
+          MCP：<span title="${escapeHtml(mcpDescription)}">${escapeHtml(boundMcp?.name || (env.mcpInstanceId ? '绑定失效' : '未绑定'))}</span>
         </div>
         <div class="actions">
           <button class="primary" data-action="open" data-id="${escapeHtml(env.id)}">打开</button>
+          <button class="secondary" data-action="export-token" data-id="${escapeHtml(env.id)}">提取 Token</button>
           <button class="secondary" data-action="edit" data-id="${escapeHtml(env.id)}">编辑</button>
           <button class="secondary" data-action="copy" data-id="${escapeHtml(env.id)}">复制</button>
           <button class="secondary" data-action="wipe" data-id="${escapeHtml(env.id)}">清除会话</button>
@@ -229,6 +929,7 @@ function populateMcpOptions(selectedValue) {
 async function refreshEnvironments() {
   const result = await window.gptSet.list();
   environments = Array.isArray(result) ? result : [];
+  environmentRenderSignature = '';
   renderEnvironments();
 }
 
@@ -248,8 +949,43 @@ async function refreshMcpInstances({ quiet = false } = {}) {
   return mcpRefreshInFlight;
 }
 
+async function refreshRegionAlignConfig() {
+  if (!window.gptSet.getRegionAlignConfig) return;
+  try {
+    regionAlignConfig = await window.gptSet.getRegionAlignConfig();
+    renderRegionAlignForm();
+  } catch {
+    // Ignore
+  }
+}
+
+function renderRegionAlignForm() {
+  if (!regionAlignConfig) return;
+  const autoAlignEl = document.querySelector('#region-auto-align');
+  const syncLocaleEl = document.querySelector('#region-sync-locale');
+  const persistEnvEl = document.querySelector('#region-persist-env');
+  const timeoutEl = document.querySelector('#region-timeout-ms');
+  const cacheTtlEl = document.querySelector('#region-cache-ttl');
+  const endpointsEl = document.querySelector('#region-api-endpoints');
+  const overridesEl = document.querySelector('#region-country-overrides');
+
+  if (autoAlignEl) autoAlignEl.checked = regionAlignConfig.autoAlignOnOpen !== false;
+  if (syncLocaleEl) syncLocaleEl.checked = regionAlignConfig.syncLocale !== false;
+  if (persistEnvEl) persistEnvEl.checked = regionAlignConfig.persistToEnvironment !== false;
+  if (timeoutEl && !timeoutEl.matches(':focus')) timeoutEl.value = String(regionAlignConfig.timeoutMs || 2800);
+  if (cacheTtlEl && !cacheTtlEl.matches(':focus')) cacheTtlEl.value = String(regionAlignConfig.cacheTtlMinutes ?? 10);
+  if (endpointsEl && !endpointsEl.matches(':focus')) endpointsEl.value = regionAlignConfig.apiEndpoints || '';
+  if (overridesEl && !overridesEl.matches(':focus')) overridesEl.value = regionAlignConfig.countryOverrides || '';
+}
+
 async function refreshAll() {
-  await Promise.all([refreshEnvironments(), refreshMcpInstances()]);
+  await Promise.all([
+    refreshEnvironments(),
+    refreshMcpInstances(),
+    refreshPluginState({ quiet: true, syncPrompt: true }),
+    refreshKeepState({ quiet: true }),
+    refreshRegionAlignConfig(),
+  ]);
 }
 
 function openEnvironmentDialog(env) {
@@ -261,7 +997,6 @@ function openEnvironmentDialog(env) {
   environmentField('proxy').value = env?.proxy || '';
   environmentField('locale').value = env?.locale || 'zh-CN';
   environmentField('timezone').value = env?.timezone || 'Asia/Shanghai';
-  environmentField('imageBridgeEnabled').checked = env?.imageBridgeEnabled !== false;
   populateMcpOptions(env?.mcpInstanceId || '');
   environmentDialog.showModal();
   environmentField('name').focus();
@@ -273,8 +1008,14 @@ async function performEnvironmentAction(action, id) {
   try {
     if (action === 'open') {
       const result = await window.gptSet.open(id);
-      await refreshEnvironments();
+      await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true })]);
       message(result?.loadError ? `「${env.name}」窗口已创建，但页面加载失败：${result.loadError}` : `已打开「${env.name}」独立窗口。`, Boolean(result?.loadError));
+    } else if (action === 'export-token') {
+      message(`正在提取「${env.name}」的 accessToken…`);
+      const res = await window.gptSet.extractEnvironmentToken(id);
+      await copyText(res.accessToken);
+      const expText = res.expires ? ` · 有效期至 ${formatTime(res.expires)}` : '';
+      message(`✅ 已提取并复制 #${res.environmentIndex}「${env.name}」的 accessToken（${res.email}${expText}）！`);
     } else if (action === 'edit') {
       openEnvironmentDialog(env);
     } else if (action === 'copy') {
@@ -289,6 +1030,7 @@ async function performEnvironmentAction(action, id) {
       message('环境会话已清除。');
     } else if (action === 'delete' && confirm(`彻底删除「${env.name}」及其本地会话数据？`)) {
       await window.gptSet.remove(id);
+      selectedPluginEnvIds.delete(id);
       await refreshEnvironments();
       message('环境已删除。');
     }
@@ -335,7 +1077,7 @@ async function openMcpDialog(instance = null) {
       const port = selectedPort(result);
       if (port && mcpDialog.open && !editingMcpId) mcpField('port').value = port;
     } catch {
-      // 保留默认端口，提交时由主进程再次校验。
+      // 保留默认端口
     }
   }
 }
@@ -402,14 +1144,31 @@ async function performMcpAction(action, id) {
 
 function showEnvironmentView(tab) {
   currentView = 'environments';
-  environmentSearch.hidden = false;
+  filter = tab.dataset.filter;
+  const isArchived = filter === 'archived';
+  environmentSearch.hidden = isArchived;
   mcpPage.hidden = true;
-  environmentList.hidden = false;
+  if (keepPage) keepPage.hidden = true;
   document.querySelector('.mcp-panel').hidden = false;
   document.querySelector('#add').hidden = false;
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
-  filter = tab.dataset.filter;
+  environmentRenderSignature = '';
   renderEnvironments();
+  if (isArchived) refreshPluginState({ quiet: true });
+}
+
+async function showKeepPage() {
+  currentView = 'keep';
+  environmentSearch.hidden = true;
+  document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.id === 'keep-chatgpt-tab'));
+  environmentList.hidden = true;
+  environmentEmpty.hidden = true;
+  if (pluginMarket) pluginMarket.hidden = true;
+  mcpPage.hidden = true;
+  document.querySelector('.mcp-panel').hidden = true;
+  document.querySelector('#add').hidden = true;
+  if (keepPage) keepPage.hidden = false;
+  await refreshKeepState();
 }
 
 async function showMcpPage() {
@@ -418,6 +1177,8 @@ async function showMcpPage() {
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.id === 'mcp-address'));
   environmentList.hidden = true;
   environmentEmpty.hidden = true;
+  if (pluginMarket) pluginMarket.hidden = true;
+  if (keepPage) keepPage.hidden = true;
   document.querySelector('.mcp-panel').hidden = true;
   document.querySelector('#add').hidden = true;
   mcpPage.hidden = false;
@@ -442,6 +1203,1106 @@ async function performAllMcp(action) {
     stopButton.disabled = false;
   }
 }
+
+// ==================== 插件市场与工作台事件绑定 ====================
+
+if (window.gptSet.onPluginImageProgress) {
+  window.gptSet.onPluginImageProgress((data) => {
+    if (!data?.environmentId) return;
+    pluginLiveProgress.set(data.environmentId, data);
+    renderPluginProgress();
+  });
+}
+
+if (window.gptSet.onExternalConsoleResult) {
+  window.gptSet.onExternalConsoleResult((payload) => {
+    const results = Array.isArray(payload?.results) ? payload.results : [];
+    if (!results.length) return;
+    for (const res of results) {
+      if (res?.resultText && !res.isError) lastConsoleReturnText = String(res.resultText);
+      consoleEntries.push({ ...res, code: payload.code || res.code || '' });
+    }
+    renderConsoleOutput({ scrollToBottom: true });
+    refreshPluginState({ quiet: true });
+  });
+}
+
+document.querySelector('#create-plugin-btn')?.addEventListener('click', () => openPluginDialog(null));
+document.querySelector('#close-plugin-dialog')?.addEventListener('click', () => pluginDialog?.close());
+document.querySelector('#cancel-plugin-dialog')?.addEventListener('click', () => pluginDialog?.close());
+document.querySelector('#open-plugin-docs-btn')?.addEventListener('click', () => pluginDocsDialog?.showModal());
+document.querySelector('#open-docs-from-create')?.addEventListener('click', () => pluginDocsDialog?.showModal());
+document.querySelector('#close-plugin-docs')?.addEventListener('click', () => pluginDocsDialog?.close());
+
+document.querySelector('#plugin-type-select')?.addEventListener('change', (event) => {
+  const wrap = document.querySelector('#plugin-custom-script-wrap');
+  if (wrap) wrap.hidden = !['custom-script', 'js-console'].includes(event.target.value);
+});
+
+if (pluginForm) {
+  pluginForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const payload = {
+      id: editingPluginId || undefined,
+      name: pluginField('name').value.trim(),
+      icon: pluginField('icon').value.trim() || '🧩',
+      category: pluginField('category').value.trim() || '自定义工作流',
+      type: pluginField('type').value,
+      version: pluginField('version').value.trim() || '1.0.0',
+      description: pluginField('description').value.trim(),
+      defaultPrompt: pluginField('defaultPrompt').value,
+      customScript: pluginField('customScript').value,
+      autoEnhance: pluginField('autoEnhance').checked,
+      installed: true,
+    };
+    try {
+      const saved = await window.gptSet.savePlugin(payload);
+      pluginDialog.close();
+      if (saved?.id) activePluginId = saved.id;
+      await refreshPluginState({ syncPrompt: true });
+      message(editingPluginId ? `插件「${saved.name}」已更新。` : `新插件「${saved.name}」已添加到插件市场并启用！`);
+      editingPluginId = null;
+    } catch (error) {
+      message(errorText(error), true);
+    }
+  };
+}
+
+document.querySelector('#import-plugin-btn')?.addEventListener('click', async () => {
+  try {
+    const imported = await window.gptSet.importPlugin();
+    if (imported?.id) {
+      activePluginId = imported.id;
+      await refreshPluginState({ syncPrompt: true });
+      message(`已成功导入并启用插件「${imported.name}」！`);
+    }
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#open-plugins-dir-btn')?.addEventListener('click', async () => {
+  try {
+    await window.gptSet.openPluginsDir();
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#workbench-open-bridge-ext')?.addEventListener('click', async () => {
+  try {
+    await window.gptSet.openExtension();
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#workbench-edit-plugin')?.addEventListener('click', () => {
+  const plugin = getActivePlugin();
+  if (plugin) openPluginDialog(plugin);
+});
+
+document.querySelector('#workbench-export-plugin')?.addEventListener('click', async () => {
+  const plugin = getActivePlugin();
+  if (!plugin) return;
+  try {
+    if (await window.gptSet.exportPlugin(plugin.id)) {
+      message(`插件「${plugin.name}」已导出为 JSON 插件包。`);
+    }
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+if (pluginMarketSearch) {
+  pluginMarketSearch.addEventListener('input', () => {
+    pluginSearchQuery = pluginMarketSearch.value;
+    renderPluginCatalog();
+  });
+}
+
+document.querySelectorAll('.plugin-filter-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    pluginMarketFilter = btn.dataset.pluginFilter || 'all';
+    renderPluginCatalog();
+  });
+});
+
+if (pluginCatalogList) {
+  pluginCatalogList.addEventListener('click', async (event) => {
+    const actionBtn = event.target.closest('button[data-plugin-action]');
+    if (actionBtn) {
+      event.stopPropagation();
+      const action = actionBtn.dataset.pluginAction;
+      const id = actionBtn.dataset.id;
+      const plugin = plugins.find((p) => p.id === id);
+      if (!plugin) return;
+
+      try {
+        if (action === 'open') {
+          activePluginId = id;
+          renderPluginWorkbench({ syncPrompt: true });
+        } else if (action === 'install') {
+          await window.gptSet.setPluginInstalled(id, true);
+          activePluginId = id;
+          await refreshPluginState({ syncPrompt: true });
+          message(`已安装并启用插件「${plugin.name}」！`);
+        } else if (action === 'uninstall') {
+          if (!plugin.builtin && !confirm(`确定删除自定义插件「${plugin.name}」？`)) return;
+          await window.gptSet.deletePlugin(id);
+          await refreshPluginState({ syncPrompt: true });
+          message(plugin.builtin ? `已停用插件「${plugin.name}」。` : `已删除插件「${plugin.name}」。`);
+        } else if (action === 'edit') {
+          openPluginDialog(plugin);
+        } else if (action === 'export') {
+          if (await window.gptSet.exportPlugin(id)) {
+            message(`插件「${plugin.name}」已导出。`);
+          }
+        }
+      } catch (error) {
+        message(errorText(error), true);
+      }
+      return;
+    }
+
+    const card = event.target.closest('[data-select-plugin]');
+    if (card) {
+      activePluginId = card.dataset.selectPlugin;
+      renderPluginWorkbench({ syncPrompt: true });
+    }
+  });
+}
+
+if (pluginWindowList) {
+  pluginWindowList.addEventListener('change', (event) => {
+    const checkbox = event.target.closest('input[data-plugin-env-id]');
+    if (!checkbox) return;
+    if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+    const envId = checkbox.dataset.pluginEnvId;
+    if (checkbox.checked) selectedPluginEnvIds.add(envId);
+    else selectedPluginEnvIds.delete(envId);
+    syncNumberInputFromSelection();
+    renderPluginWorkbench();
+  });
+}
+
+if (archivedDrawerBody) {
+  archivedDrawerBody.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (button) performEnvironmentAction(button.dataset.action, button.dataset.id);
+  });
+}
+
+if (pluginNumberInput) {
+  pluginNumberInput.addEventListener('input', () => {
+    pluginNumberInput.dataset.touched = '1';
+    selectedPluginEnvIds.clear();
+    const parts = pluginNumberInput.value.split(/[,，\s]+/).map((s) => Number.parseInt(s.trim(), 10));
+    for (const num of parts) {
+      if (Number.isInteger(num) && num >= 1 && num <= environments.length) {
+        selectedPluginEnvIds.add(environments[num - 1].id);
+      }
+    }
+    renderPluginWorkbench();
+  });
+}
+
+document.querySelector('#plugin-select-open')?.addEventListener('click', () => {
+  if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+  selectedPluginEnvIds.clear();
+  environments.forEach((env) => {
+    if (openEnvironmentIds.has(env.id)) selectedPluginEnvIds.add(env.id);
+  });
+  syncNumberInputFromSelection();
+  renderPluginWorkbench();
+});
+
+document.querySelector('#plugin-select-all')?.addEventListener('click', () => {
+  if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+  selectedPluginEnvIds.clear();
+  environments.forEach((env) => selectedPluginEnvIds.add(env.id));
+  syncNumberInputFromSelection();
+  renderPluginWorkbench();
+});
+
+document.querySelector('#plugin-select-none')?.addEventListener('click', () => {
+  if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+  selectedPluginEnvIds.clear();
+  syncNumberInputFromSelection();
+  renderPluginWorkbench();
+});
+
+document.querySelector('#plugin-refresh-state')?.addEventListener('click', () => {
+  refreshPluginState();
+  message('窗口状态与插件列表已刷新。');
+});
+
+document.querySelector('#plugin-pick-dir')?.addEventListener('click', async () => {
+  try {
+    const picked = await window.gptSet.pickPluginDownloadDir(pluginDownloadDirInput?.value || '');
+    if (picked && pluginDownloadDirInput) {
+      pluginDownloadDirInput.value = picked;
+      message(`已设置图片/结果保存目录：${picked}`);
+    }
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#plugin-open-dir')?.addEventListener('click', async () => {
+  try {
+    await window.gptSet.openPluginDownloadDir(pluginDownloadDirInput?.value || '');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+// ==================== JS 控制台运行器（仿网页端 DevTools Console） ====================
+
+function formatClockTime(isoOrDate) {
+  const d = isoOrDate ? new Date(isoOrDate) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toTimeString().slice(0, 8);
+}
+
+function saveConsoleHistory(code) {
+  const trimmed = String(code || '').trim();
+  if (!trimmed) return;
+  if (consoleCommandHistory[consoleCommandHistory.length - 1] !== trimmed) {
+    consoleCommandHistory.push(trimmed);
+    if (consoleCommandHistory.length > 60) {
+      consoleCommandHistory = consoleCommandHistory.slice(-60);
+    }
+    try {
+      localStorage.setItem('gptSet.consoleHistory', JSON.stringify(consoleCommandHistory));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  consoleHistoryCursor = -1;
+  consoleDraftBeforeHistory = '';
+}
+
+function renderConsoleOutput({ scrollToBottom = false } = {}) {
+  if (!consoleOutputStream) return;
+
+  document.querySelectorAll('.devtools-level-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.consoleLevel === consoleLevelFilter);
+  });
+
+  const welcomeHtml = `
+    <div class="console-welcome">
+      💻 <strong>浏览器 JS 控制台就绪</strong> · 内置 <code>$(sel)</code>、<code>$$(sel)</code>、<code>$x(xpath)</code>、<code>$_</code>（上次结果）、<code>copy(val)</code>、<code>clear()</code>，支持直接输入表达式与顶层 <code>await</code>。
+    </div>
+  `;
+
+  if (!consoleEntries.length) {
+    consoleOutputStream.innerHTML = welcomeHtml;
+    return;
+  }
+
+  const q = consoleTextFilter.trim().toLocaleLowerCase();
+  const groupsHtml = consoleEntries.map((entry, entryIdx) => {
+    if (!entry.ok) {
+      if (consoleLevelFilter !== 'all' && consoleLevelFilter !== 'error') return '';
+      const errMsg = entry.error || '执行失败';
+      if (q && ![entry.environmentName, entry.code, errMsg].some((s) => String(s || '').toLocaleLowerCase().includes(q))) {
+        return '';
+      }
+      return `
+        <div class="console-group">
+          <div class="console-row uncaught">
+            <span class="console-chevron err">✖</span>
+            <div class="console-cell">
+              <div class="console-meta-line">
+                <span class="console-env-pill">#${escapeHtml(entry.environmentIndex)} ${escapeHtml(entry.environmentName)}</span>
+                <span>${escapeHtml(formatClockTime(entry.completedAt))}</span>
+              </div>
+              <pre class="console-pre">${escapeHtml(errMsg)}</pre>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const logs = Array.isArray(entry.logs) ? entry.logs : [];
+    const filteredLogs = logs.filter((logItem) => {
+      if (consoleLevelFilter === 'warn' && logItem.level !== 'warn') return false;
+      if (consoleLevelFilter === 'error' && logItem.level !== 'error') return false;
+      if (consoleLevelFilter === 'log' && !['log', 'info', 'table'].includes(logItem.level)) return false;
+      if (q && !String(logItem.text || '').toLocaleLowerCase().includes(q)
+          && !String(entry.code || '').toLocaleLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const showCmdAndReturn = (() => {
+      if (consoleLevelFilter === 'warn') return false;
+      if (consoleLevelFilter === 'error') return Boolean(entry.isError);
+      if (q) {
+        const hay = [entry.environmentName, entry.code, entry.resultText, entry.errorText].join(' ').toLocaleLowerCase();
+        return hay.includes(q) || filteredLogs.length > 0;
+      }
+      return true;
+    })();
+
+    if (!showCmdAndReturn && !filteredLogs.length) return '';
+
+    const cmdHtml = `
+      <div class="console-row cmd">
+        <span class="console-chevron cmd">&gt;</span>
+        <div class="console-cell">
+          <div class="console-meta-line">
+            <span class="console-env-pill">#${escapeHtml(entry.environmentIndex)} ${escapeHtml(entry.environmentName)}${entry.pageTitle ? ` · ${escapeHtml(entry.pageTitle.slice(0, 26))}` : ''}</span>
+            <span class="console-mini-actions">
+              <span>${escapeHtml(formatClockTime(entry.completedAt))} · ${escapeHtml(String(entry.durationMs || 0))}ms</span>
+              <button type="button" class="console-mini-btn" data-console-refill="${entryIdx}">填入输入栏</button>
+              <button type="button" class="console-mini-btn" data-console-copy-cmd="${entryIdx}">复制代码</button>
+            </span>
+          </div>
+          <pre class="console-pre">${escapeHtml(entry.code || '')}</pre>
+        </div>
+      </div>
+    `;
+
+    const logsHtml = filteredLogs.map((logItem) => {
+      const lvl = logItem.level || 'log';
+      const icon = lvl === 'warn' ? '⚠' : lvl === 'error' ? '✖' : '·';
+      const chevronCls = lvl === 'warn' ? 'warn' : lvl === 'error' ? 'err' : 'log';
+      return `
+        <div class="console-row ${escapeHtml(lvl)}">
+          <span class="console-chevron ${chevronCls}">${icon}</span>
+          <div class="console-cell">
+            <pre class="console-pre">${escapeHtml(logItem.text || '')}</pre>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    let retHtml = '';
+    if (showCmdAndReturn) {
+      if (entry.isError) {
+        retHtml = `
+          <div class="console-row uncaught">
+            <span class="console-chevron err">✖</span>
+            <div class="console-cell">
+              <div class="console-meta-line">
+                <span>Uncaught Exception</span>
+                <button type="button" class="console-mini-btn" data-console-copy-ret="${entryIdx}">复制报错</button>
+              </div>
+              <pre class="console-pre">${escapeHtml(entry.errorText || 'Error')}</pre>
+            </div>
+          </div>
+        `;
+      } else {
+        const valCls = `val-${escapeHtml(entry.resultType || 'undefined')}`;
+        retHtml = `
+          <div class="console-row ret">
+            <span class="console-chevron ret">&lt;-</span>
+            <div class="console-cell">
+              <div class="console-meta-line">
+                <span>返回值 (${escapeHtml(entry.resultType || 'undefined')})</span>
+                <button type="button" class="console-mini-btn" data-console-copy-ret="${entryIdx}">复制结果</button>
+              </div>
+              <pre class="console-pre ${valCls}">${escapeHtml(String(entry.resultText ?? 'undefined'))}</pre>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    return `<div class="console-group">${cmdHtml}${logsHtml}${retHtml}</div>`;
+  }).filter(Boolean).join('');
+
+  consoleOutputStream.innerHTML = welcomeHtml + (groupsHtml || '<div class="console-welcome">当前过滤条件下没有匹配的控制台记录。</div>');
+  if (scrollToBottom) {
+    consoleOutputStream.scrollTop = consoleOutputStream.scrollHeight;
+  }
+}
+
+function clearConsoleOutput() {
+  consoleEntries = [];
+  renderConsoleOutput();
+  if (consoleRunStatus) consoleRunStatus.textContent = '控制台已清空';
+}
+
+async function runConsoleCommand() {
+  if (pluginRunning) return;
+  const targetIds = [...selectedPluginEnvIds];
+  if (!targetIds.length) {
+    message('请先在上方「1. 选择目标窗口编号」勾选至少一个环境窗口（如 #1）。', true);
+    return;
+  }
+  const code = String(consoleCodeInput?.value || '').trim();
+  if (!code) {
+    message('请输入要运行的 JavaScript 代码。', true);
+    consoleCodeInput?.focus();
+    return;
+  }
+
+  saveConsoleHistory(code);
+  const activePlugin = getActivePlugin();
+  const runBtn = document.querySelector('#console-run-btn');
+  pluginRunning = true;
+  if (runBtn) runBtn.disabled = true;
+  if (consoleRunStatus) consoleRunStatus.textContent = `正在 ${targetIds.length} 个窗口执行…`;
+
+  try {
+    const response = await window.gptSet.runPluginImageBatch({
+      pluginId: activePlugin?.type === 'js-console' ? activePlugin.id : 'js-console-runner',
+      environmentIds: targetIds,
+      prompt: code,
+      mode: 'generate',
+    });
+    const results = Array.isArray(response?.results) ? response.results : [];
+    let hasSyntaxOrExecError = false;
+    let copiedFromScript = '';
+
+    for (const res of results) {
+      if (res?.cleared) {
+        consoleEntries = [];
+      }
+      if (res?.copiedText) {
+        copiedFromScript = res.copiedText;
+      }
+      if (!res?.ok || res?.isError) {
+        hasSyntaxOrExecError = true;
+      } else {
+        lastConsoleReturnText = String(res.resultText ?? '');
+      }
+      consoleEntries.push({ ...res, code });
+    }
+    if (consoleEntries.length > 120) {
+      consoleEntries = consoleEntries.slice(-120);
+    }
+
+    renderConsoleOutput({ scrollToBottom: true });
+    await refreshPluginState({ quiet: true });
+
+    if (copiedFromScript) {
+      await copyText(copiedFromScript).catch(() => {});
+      message('📋 已通过控制台 copy() 将内容复制到系统剪贴板！');
+    } else if (!hasSyntaxOrExecError) {
+      message(`✅ JS 代码已在 ${results.length} 个环境窗口执行完毕。`);
+    } else {
+      message('控制台代码执行返回了错误，请查看控制台红色报错详情。', true);
+    }
+
+    if (consoleRunStatus) {
+      const totalMs = results.reduce((acc, r) => acc + (Number(r?.durationMs) || 0), 0);
+      consoleRunStatus.textContent = hasSyntaxOrExecError ? '执行返回异常' : `执行完成 (${totalMs}ms)`;
+    }
+
+    if (!hasSyntaxOrExecError && consoleCodeInput) {
+      consoleCodeInput.value = '';
+    }
+  } catch (error) {
+    if (consoleRunStatus) consoleRunStatus.textContent = '执行失败';
+    message(errorText(error), true);
+  } finally {
+    pluginRunning = false;
+    if (runBtn) runBtn.disabled = false;
+    consoleCodeInput?.focus();
+  }
+}
+
+document.querySelector('#console-run-btn')?.addEventListener('click', () => runConsoleCommand());
+document.querySelector('#console-clear-btn')?.addEventListener('click', () => clearConsoleOutput());
+
+document.querySelectorAll('.devtools-level-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    consoleLevelFilter = btn.dataset.consoleLevel || 'all';
+    renderConsoleOutput();
+  });
+});
+
+if (consoleFilterInput) {
+  consoleFilterInput.addEventListener('input', () => {
+    consoleTextFilter = consoleFilterInput.value;
+    renderConsoleOutput();
+  });
+}
+
+if (consoleSnippetSelect) {
+  consoleSnippetSelect.addEventListener('change', () => {
+    const key = consoleSnippetSelect.value;
+    if (key && CONSOLE_SNIPPETS[key] && consoleCodeInput) {
+      consoleCodeInput.value = CONSOLE_SNIPPETS[key];
+      consoleCodeInput.focus();
+    }
+    consoleSnippetSelect.value = '';
+  });
+}
+
+document.querySelector('#console-copy-last-btn')?.addEventListener('click', async () => {
+  if (!lastConsoleReturnText) {
+    message('当前还没有可复制的控制台返回值。', true);
+    return;
+  }
+  try {
+    await copyText(lastConsoleReturnText);
+    message('📋 已复制最近一次控制台返回值！');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#console-export-log-btn')?.addEventListener('click', async () => {
+  if (!consoleEntries.length) {
+    message('当前控制台还没有可导出的输出记录。', true);
+    return;
+  }
+  try {
+    const lines = consoleEntries.map((entry) => {
+      const header = `[${formatClockTime(entry.completedAt)}] #${entry.environmentIndex} ${entry.environmentName} (${entry.durationMs || 0}ms)`;
+      const cmd = `> ${entry.code || ''}`;
+      const logs = (entry.logs || []).map((l) => `  [${l.level}] ${l.text}`).join('\n');
+      const ret = entry.isError ? `✖ ${entry.errorText}` : `<- ${entry.resultText}`;
+      return [header, cmd, logs, ret].filter(Boolean).join('\n');
+    }).join('\n\n----------------------------------------\n\n');
+    const saved = await window.gptSet.saveConsoleLog(lines);
+    message(`💾 控制台日志已导出：${saved.filePath}`);
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#console-open-devtools-btn')?.addEventListener('click', async () => {
+  const targetIds = [...selectedPluginEnvIds];
+  if (!targetIds.length) {
+    message('请先勾选至少一个目标环境窗口（如 #1）。', true);
+    return;
+  }
+  try {
+    const res = await window.gptSet.openPluginDevTools(targetIds);
+    message(`🛠 已为 ${res.openedCount} 个环境窗口弹出原生 Chromium DevTools！`);
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+if (consoleOutputStream) {
+  consoleOutputStream.addEventListener('click', async (event) => {
+    const refillBtn = event.target.closest('button[data-console-refill]');
+    if (refillBtn && consoleCodeInput) {
+      const item = consoleEntries[Number(refillBtn.dataset.consoleRefill)];
+      if (item?.code) {
+        consoleCodeInput.value = item.code;
+        consoleCodeInput.focus();
+      }
+      return;
+    }
+    const copyCmdBtn = event.target.closest('button[data-console-copy-cmd]');
+    if (copyCmdBtn) {
+      const item = consoleEntries[Number(copyCmdBtn.dataset.consoleCopyCmd)];
+      if (item?.code) {
+        await copyText(item.code).catch(() => {});
+        message('📋 已复制该条控制台代码。');
+      }
+      return;
+    }
+    const copyRetBtn = event.target.closest('button[data-console-copy-ret]');
+    if (copyRetBtn) {
+      const item = consoleEntries[Number(copyRetBtn.dataset.consoleCopyRet)];
+      if (item) {
+        const text = item.isError ? item.errorText : String(item.resultText ?? 'undefined');
+        await copyText(text).catch(() => {});
+        message('📋 已复制该条执行结果。');
+      }
+    }
+  });
+}
+
+if (consoleCodeInput) {
+  consoleCodeInput.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
+
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') {
+      event.preventDefault();
+      clearConsoleOutput();
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      runConsoleCommand();
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey && !event.altKey && consoleEnterToRunInput?.checked) {
+      event.preventDefault();
+      runConsoleCommand();
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const start = consoleCodeInput.selectionStart;
+      const end = consoleCodeInput.selectionEnd;
+      const val = consoleCodeInput.value;
+      consoleCodeInput.value = `${val.slice(0, start)}  ${val.slice(end)}`;
+      consoleCodeInput.selectionStart = start + 2;
+      consoleCodeInput.selectionEnd = start + 2;
+      return;
+    }
+
+    if (event.key === 'ArrowUp' && consoleCommandHistory.length > 0) {
+      const beforeCursor = consoleCodeInput.value.slice(0, consoleCodeInput.selectionStart);
+      if (!beforeCursor.includes('\n')) {
+        event.preventDefault();
+        if (consoleHistoryCursor === -1) {
+          consoleDraftBeforeHistory = consoleCodeInput.value;
+          consoleHistoryCursor = consoleCommandHistory.length - 1;
+        } else if (consoleHistoryCursor > 0) {
+          consoleHistoryCursor -= 1;
+        }
+        consoleCodeInput.value = consoleCommandHistory[consoleHistoryCursor];
+        consoleCodeInput.selectionStart = consoleCodeInput.value.length;
+        consoleCodeInput.selectionEnd = consoleCodeInput.value.length;
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowDown' && consoleHistoryCursor !== -1) {
+      const afterCursor = consoleCodeInput.value.slice(consoleCodeInput.selectionEnd);
+      if (!afterCursor.includes('\n')) {
+        event.preventDefault();
+        if (consoleHistoryCursor < consoleCommandHistory.length - 1) {
+          consoleHistoryCursor += 1;
+          consoleCodeInput.value = consoleCommandHistory[consoleHistoryCursor];
+        } else {
+          consoleHistoryCursor = -1;
+          consoleCodeInput.value = consoleDraftBeforeHistory;
+        }
+        consoleCodeInput.selectionStart = consoleCodeInput.value.length;
+        consoleCodeInput.selectionEnd = consoleCodeInput.value.length;
+      }
+    }
+  });
+}
+
+async function executePluginBatch(mode) {
+  if (pluginRunning) return;
+  const targetIds = [...selectedPluginEnvIds];
+  if (!targetIds.length) {
+    message('请至少勾选或输入一个目标窗口编号（例如 #1、#3）。', true);
+    return;
+  }
+  const activePlugin = getActivePlugin();
+  const genBtn = document.querySelector('#plugin-run-generate');
+  const dlBtn = document.querySelector('#plugin-run-download-only');
+  pluginRunning = true;
+  if (genBtn) genBtn.disabled = true;
+  if (dlBtn) dlBtn.disabled = true;
+  pluginLiveProgress.clear();
+  renderPluginProgress();
+  if (pluginResultSummary) {
+    pluginResultSummary.textContent = `正在使用「${activePlugin?.name || '插件'}」向 ${targetIds.length} 个窗口执行…`;
+  }
+
+  try {
+    const response = await window.gptSet.runPluginImageBatch({
+      pluginId: activePlugin?.id || 'multi-image-gen',
+      environmentIds: targetIds,
+      prompt: pluginPromptInput?.value || '',
+      autoEnhance: pluginAutoEnhanceInput?.checked !== false,
+      downloadDir: pluginDownloadDirInput?.value || '',
+      mode,
+    });
+    const results = Array.isArray(response?.results) ? response.results : [];
+    const successCount = results.filter((r) => r.ok).length;
+    pluginGalleryItems = [...results, ...pluginGalleryItems].slice(0, 24);
+    renderPluginGallery();
+    await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true })]);
+    if (pluginResultSummary) {
+      pluginResultSummary.textContent = response?.batchJsonPath
+        ? `执行完成：成功导出 ${successCount} / ${results.length} 个账号 · 已保存 ${response.batchJsonPath}`
+        : `执行完成：成功 ${successCount} / 共 ${results.length} 个窗口`;
+    }
+    message(
+      response?.batchJsonPath
+        ? `✅ 已成功导出 ${successCount} 个账号的 accessToken！JSON 文件：${response.batchJsonPath}`
+        : successCount === results.length
+          ? `插件「${activePlugin?.name || ''}」已成功在 ${successCount} 个窗口完成执行并回传结果！`
+          : `执行完成：成功 ${successCount} 个，失败 ${results.length - successCount} 个。`,
+      successCount === 0,
+    );
+  } catch (error) {
+    if (pluginResultSummary) pluginResultSummary.textContent = '执行出错';
+    message(errorText(error), true);
+  } finally {
+    pluginRunning = false;
+    if (genBtn) genBtn.disabled = false;
+    if (dlBtn) dlBtn.disabled = false;
+  }
+}
+
+function latestValidTokenRecords() {
+  const seen = new Set();
+  const list = [];
+  for (const item of pluginGalleryItems) {
+    if (item?.ok && item.kind === 'token-export' && item.accessToken && !seen.has(item.environmentId)) {
+      seen.add(item.environmentId);
+      list.push(item);
+    }
+  }
+  return list.sort((a, b) => (a.environmentIndex || 0) - (b.environmentIndex || 0));
+}
+
+document.querySelector('#plugin-run-generate')?.addEventListener('click', () => executePluginBatch('generate'));
+document.querySelector('#plugin-run-download-only')?.addEventListener('click', () => {
+  const activePlugin = getActivePlugin();
+  const mode = activePlugin?.type === 'token-export'
+    ? 'silent'
+    : activePlugin?.type === 'image-bridge'
+      ? 'disable-bridge'
+      : activePlugin?.type === 'region-align'
+        ? 'clear-override'
+        : 'download-only';
+  executePluginBatch(mode);
+});
+
+document.querySelector('#region-save-config-btn')?.addEventListener('click', async () => {
+  try {
+    const patch = {
+      autoAlignOnOpen: Boolean(document.querySelector('#region-auto-align')?.checked),
+      syncLocale: Boolean(document.querySelector('#region-sync-locale')?.checked),
+      persistToEnvironment: Boolean(document.querySelector('#region-persist-env')?.checked),
+      timeoutMs: Number.parseInt(document.querySelector('#region-timeout-ms')?.value || '2800', 10),
+      cacheTtlMinutes: Number.parseInt(document.querySelector('#region-cache-ttl')?.value || '10', 10),
+      apiEndpoints: document.querySelector('#region-api-endpoints')?.value || '',
+      countryOverrides: document.querySelector('#region-country-overrides')?.value || '',
+    };
+    regionAlignConfig = await window.gptSet.updateRegionAlignConfig(patch);
+    renderRegionAlignForm();
+    message('🌐 IP 自动时区策略与 API 列表已保存生效！');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#region-reset-config-btn')?.addEventListener('click', async () => {
+  try {
+    regionAlignConfig = await window.gptSet.resetRegionAlignConfig();
+    renderRegionAlignForm();
+    message('已恢复默认 IP 判断 API 地址列表与策略参数。');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#plugin-copy-all-tokens')?.addEventListener('click', async () => {
+  const valid = latestValidTokenRecords();
+  if (!valid.length) return message('当前还没有已提取的有效 accessToken，请先点击「🔑 一键导出选中账号的 accessToken」。', true);
+  try {
+    await copyText(valid.map((item) => item.accessToken).join('\n'));
+    message(`✅ 已复制 ${valid.length} 个账号的纯文本 accessToken（每行一个）！`);
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#plugin-copy-all-json')?.addEventListener('click', async () => {
+  const valid = latestValidTokenRecords();
+  if (!valid.length) return message('当前还没有已提取的有效 accessToken，请先点击「🔑 一键导出选中账号的 accessToken」。', true);
+  try {
+    const payload = valid.map((item) => ({
+      index: item.environmentIndex,
+      name: item.environmentName,
+      email: item.email,
+      expires: item.expires || undefined,
+      accessToken: item.accessToken,
+    }));
+    await copyText(JSON.stringify(payload, null, 2));
+    message(`✅ 已复制 ${valid.length} 个账号的 JSON 数组（含 "accessToken" 字段）！`);
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+if (pluginGallery) {
+  pluginGallery.addEventListener('click', async (event) => {
+    const target = event.target.closest('[data-gallery-action]');
+    if (!target) return;
+    const filePath = target.dataset.path;
+    const recordId = target.dataset.recordId;
+    const action = target.dataset.galleryAction;
+    try {
+      if (action === 'copy-token') {
+        const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
+        if (!rec?.accessToken) throw new Error('未找到对应的 accessToken 记录。');
+        await copyText(rec.accessToken);
+        message(`✅ 已复制 #${rec.environmentIndex}「${rec.environmentName}」的 accessToken！`);
+      } else if (action === 'copy-token-json') {
+        const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
+        if (!rec?.accessToken) throw new Error('未找到对应的 accessToken 记录。');
+        await copyText(JSON.stringify({
+          index: rec.environmentIndex,
+          name: rec.environmentName,
+          email: rec.email,
+          expires: rec.expires || undefined,
+          accessToken: rec.accessToken,
+        }, null, 2));
+        message(`✅ 已复制 #${rec.environmentIndex}「${rec.environmentName}」的 JSON 对象！`);
+      } else if (action === 'open-file') {
+        await window.gptSet.openPluginFile(filePath);
+      } else if (action === 'show-folder') {
+        await window.gptSet.showPluginFileInFolder(filePath);
+      }
+    } catch (error) {
+      message(errorText(error), true);
+    }
+  });
+}
+
+document.querySelector('#export-tokens-shortcut')?.addEventListener('click', async () => {
+  const archivedTab = document.querySelector('.tab[data-filter="archived"]');
+  if (archivedTab) showEnvironmentView(archivedTab);
+  activePluginId = 'token-exporter';
+  if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+  selectedPluginEnvIds.clear();
+  const activeEnvs = environments.filter((env) => !env.archived);
+  const pool = activeEnvs.length ? activeEnvs : environments;
+  pool.forEach((env) => selectedPluginEnvIds.add(env.id));
+  syncNumberInputFromSelection();
+  await refreshPluginState({ quiet: true, syncPrompt: true });
+  message(pool.length
+    ? `已打开「账号 AccessToken 一键批量导出」插件并全选 ${pool.length} 个账号，点击「🔑 一键导出选中账号的 accessToken」即可执行！`
+    : '已打开「账号 AccessToken 一键批量导出」插件，请先创建并登录环境。');
+});
+
+// ==================== KeepChatGPT 独立功能中心逻辑 ====================
+
+let keepStateSnapshot = null;
+
+function renderKeepPage(state) {
+  if (!keepPage || !state?.config) return;
+  keepStateSnapshot = state;
+  const cfg = state.config;
+  const winItems = Array.isArray(state.windows) ? state.windows : [];
+  const openWins = winItems.filter((w) => w.isOpen);
+  const activeWins = openWins.filter((w) => w.active);
+  const totalBlocked = openWins.reduce((sum, w) => sum + (Number(w.blockedTrackingCount) || 0), 0);
+  const totalSanitized = openWins.reduce((sum, w) => sum + (Number(w.sanitizedCount) || 0), 0);
+
+  const badge = document.querySelector('#keep-master-badge');
+  if (badge) {
+    badge.textContent = cfg.enabled ? '已全局启用 · v35.0 内核' : '已全局暂停 · v35.0 内核';
+    badge.classList.toggle('uninstalled', !cfg.enabled);
+  }
+
+  const kpiMode = document.querySelector('#keep-kpi-mode');
+  if (kpiMode) {
+    kpiMode.textContent = !cfg.enabled
+      ? '已关闭'
+      : cfg.autoInject
+        ? '打开窗口自动挂载'
+        : '仅手动同步挂载';
+  }
+  const kpiInterval = document.querySelector('#keep-kpi-interval');
+  if (kpiInterval) {
+    kpiInterval.textContent = cfg.enabled && cfg.keepAlive ? `每 ${cfg.intervalSeconds} 秒静默保活` : '自动保活已关闭';
+  }
+  const kpiWindows = document.querySelector('#keep-kpi-windows');
+  if (kpiWindows) {
+    kpiWindows.textContent = `${activeWins.length} / ${openWins.length} 个打开窗口`;
+  }
+  const kpiStats = document.querySelector('#keep-kpi-stats');
+  if (kpiStats) {
+    kpiStats.textContent = `拦截 ${totalBlocked} · 脱敏 ${totalSanitized}`;
+  }
+
+  keepPage.querySelectorAll('input[data-keep-toggle]').forEach((input) => {
+    const key = input.dataset.keepToggle;
+    if (key in cfg) input.checked = Boolean(cfg[key]);
+  });
+
+  const intervalInput = document.querySelector('#keep-interval-input');
+  if (intervalInput && !intervalInput.matches(':focus')) {
+    intervalInput.value = String(cfg.intervalSeconds || 50);
+  }
+
+  const rulesInput = document.querySelector('#keep-rules-textarea');
+  if (rulesInput && !rulesInput.matches(':focus')) {
+    rulesInput.value = String(cfg.dataSecRules || '');
+  }
+
+  const hueSlider = document.querySelector('#keep-hue-slider');
+  const hueLabel = document.querySelector('#keep-hue-label');
+  if (hueSlider && !hueSlider.matches(':active')) {
+    hueSlider.value = String(cfg.buttonHue || 0);
+  }
+  if (hueLabel) {
+    const h = Number(cfg.buttonHue) || 0;
+    hueLabel.textContent = h === 0 ? '0°（默认色调）' : `${h > 0 ? '+' : ''}${h}°`;
+  }
+
+  const winSummary = document.querySelector('#keep-window-summary');
+  if (winSummary) {
+    winSummary.textContent = openWins.length
+      ? `当前打开 ${openWins.length} 个环境，已挂载 ${activeWins.length} 个`
+      : '暂无已打开的环境窗口';
+  }
+
+  const winListEl = document.querySelector('#keep-window-list');
+  if (winListEl) {
+    const visibleCandidates = [
+      ...openWins,
+      ...winItems.filter((w) => !w.isOpen && !w.archived).slice(0, 8),
+    ];
+    if (!visibleCandidates.length) {
+      winListEl.innerHTML = '<div class="muted-text">还没有可用环境，请先创建浏览器环境。</div>';
+    } else {
+      winListEl.innerHTML = visibleCandidates.map((w) => {
+        let statusLine = '⚪ 窗口未打开';
+        if (w.isOpen) {
+          if (w.nonChatPage) {
+            statusLine = '🟡 当前在结账/外部页（返回 ChatGPT 自动生效）';
+          } else if (w.active) {
+            statusLine = `🟢 已挂载 · 保活 ${w.keepAliveCount} 次 · 拦截 ${w.blockedTrackingCount} 次`;
+          } else {
+            statusLine = '⚪ 已打开但未挂载';
+          }
+        }
+        return `
+          <div class="keep-win-row">
+            <div class="keep-win-meta">
+              <strong title="#${escapeHtml(w.index)} ${escapeHtml(w.name)}">#${escapeHtml(w.index)} ${escapeHtml(w.name)}</strong>
+              <small>${escapeHtml(statusLine)}</small>
+            </div>
+            <div class="keep-win-actions">
+              ${w.isOpen
+                ? (w.active
+                  ? `<button type="button" class="secondary small" data-keep-win-action="apply" data-id="${escapeHtml(w.environmentId)}">重刷</button>
+                     <button type="button" class="secondary small danger" data-keep-win-action="teardown" data-id="${escapeHtml(w.environmentId)}">卸载</button>`
+                  : `<button type="button" class="primary small" data-keep-win-action="apply" data-id="${escapeHtml(w.environmentId)}">立即挂载</button>`)
+                : `<button type="button" class="secondary small" data-keep-win-action="open-apply" data-id="${escapeHtml(w.environmentId)}">打开并挂载</button>`
+              }
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  }
+}
+
+async function refreshKeepState({ quiet = false } = {}) {
+  if (!window.gptSet.getKeepState) return;
+  try {
+    const state = await window.gptSet.getKeepState();
+    renderKeepPage(state);
+  } catch (error) {
+    if (!quiet) message(errorText(error), true);
+  }
+}
+
+async function saveKeepPatch(patch, noticeLabel = 'KeepChatGPT 配置已更新') {
+  try {
+    const res = await window.gptSet.updateKeepConfig(patch);
+    if (res?.state) renderKeepPage(res.state);
+    else await refreshKeepState({ quiet: true });
+    const syncNote = res?.syncedCount ? `（已实时同步至 ${res.syncedCount} 个活动窗口）` : '';
+    message(`🛡️ ${noticeLabel}${syncNote}`);
+  } catch (error) {
+    message(errorText(error), true);
+  }
+}
+
+if (keepPage) {
+  keepPage.addEventListener('change', (event) => {
+    const toggle = event.target.closest('input[data-keep-toggle]');
+    if (!toggle) return;
+    const key = toggle.dataset.keepToggle;
+    saveKeepPatch({ [key]: toggle.checked });
+  });
+
+  keepPage.addEventListener('click', async (event) => {
+    const presetBtn = event.target.closest('button[data-keep-preset-interval]');
+    if (presetBtn) {
+      const sec = Number.parseInt(presetBtn.dataset.keepPresetInterval, 10);
+      const input = document.querySelector('#keep-interval-input');
+      if (input) input.value = String(sec);
+      await saveKeepPatch({ intervalSeconds: sec }, `保活间隔已设为 ${sec} 秒`);
+      return;
+    }
+
+    const winBtn = event.target.closest('button[data-keep-win-action]');
+    if (winBtn) {
+      const action = winBtn.dataset.keepWinAction;
+      const envId = winBtn.dataset.id;
+      winBtn.disabled = true;
+      try {
+        const res = await window.gptSet.applyKeepToEnvironments({
+          environmentIds: [envId],
+          openIfClosed: action === 'open-apply',
+          mode: action === 'teardown' ? 'teardown' : 'apply',
+        });
+        if (res?.state) renderKeepPage(res.state);
+        message(action === 'teardown' ? '已从该窗口卸载 KeepChatGPT 效果。' : '🛡️ 已在目标环境窗口挂载 KeepChatGPT 增强！');
+      } catch (error) {
+        message(errorText(error), true);
+      } finally {
+        winBtn.disabled = false;
+      }
+    }
+  });
+}
+
+document.querySelector('#keep-save-interval-btn')?.addEventListener('click', () => {
+  const sec = Number.parseInt(document.querySelector('#keep-interval-input')?.value || '50', 10);
+  if (!Number.isFinite(sec) || sec < 10 || sec > 3600) {
+    message('保活间隔建议填写 10 ~ 3600 秒之间的整数。', true);
+    return;
+  }
+  saveKeepPatch({ intervalSeconds: sec }, `保活间隔已设为 ${sec} 秒`);
+});
+
+document.querySelector('#keep-save-rules-btn')?.addEventListener('click', () => {
+  const rules = document.querySelector('#keep-rules-textarea')?.value || '';
+  saveKeepPatch({ dataSecRules: rules }, '敏感数据正则脱敏规则已保存');
+});
+
+document.querySelector('#keep-reset-rules-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await window.gptSet.resetKeepRules();
+    if (res?.state) renderKeepPage(res.state);
+    message('已恢复默认敏感数据脱敏规则。');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#keep-hue-slider')?.addEventListener('input', (event) => {
+  const h = Number(event.target.value) || 0;
+  const hueLabel = document.querySelector('#keep-hue-label');
+  if (hueLabel) hueLabel.textContent = h === 0 ? '0°（默认色调）' : `${h > 0 ? '+' : ''}${h}°`;
+});
+
+document.querySelector('#keep-hue-slider')?.addEventListener('change', (event) => {
+  const h = Number(event.target.value) || 0;
+  saveKeepPatch({ buttonHue: h }, `徽标色调偏移已设为 ${h}°`);
+});
+
+document.querySelector('#keep-sync-open-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await window.gptSet.applyKeepToEnvironments({ mode: 'apply' });
+    if (res?.state) renderKeepPage(res.state);
+    const applied = (res?.results || []).filter((r) => r.ok && !r.skipped).length;
+    message(applied ? `⚡ 已向 ${applied} 个打开的 ChatGPT 窗口同步 KeepChatGPT 增强配置！` : '当前没有处于 ChatGPT 对话页的活动窗口，打开任意环境即可自动生效。');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#keep-refresh-btn')?.addEventListener('click', async () => {
+  await refreshKeepState();
+  message('已刷新 KeepChatGPT 运行与挂载状态。');
+});
+
+document.querySelector('#keep-chatgpt-tab')?.addEventListener('click', () => {
+  showKeepPage().catch((error) => message(errorText(error), true));
+});
+
+// ==================== 原有事件绑定 ====================
 
 document.querySelector('#add').onclick = () => openEnvironmentDialog();
 document.querySelector('#empty-add').onclick = () => openEnvironmentDialog();
@@ -502,14 +2363,6 @@ document.querySelector('#export-sessions').onclick = async () => {
   }
 };
 
-document.querySelector('#open-extension').onclick = async () => {
-  try {
-    await window.gptSet.openExtension();
-  } catch (error) {
-    message(errorText(error), true);
-  }
-};
-
 document.querySelectorAll('.tab[data-filter]').forEach((tab) => {
   tab.onclick = () => showEnvironmentView(tab);
 });
@@ -561,7 +2414,6 @@ document.querySelector('#find-mcp-port').onclick = async () => {
 environmentForm.onsubmit = async (event) => {
   event.preventDefault();
   const data = Object.fromEntries(new FormData(environmentForm));
-  data.imageBridgeEnabled = environmentField('imageBridgeEnabled').checked;
   data.mcpInstanceId = environmentField('mcpInstanceId').value || '';
   const id = editingEnvironmentId;
   try {
@@ -613,5 +2465,10 @@ refreshAll().catch((error) => message(errorText(error), true));
 setInterval(() => {
   if (!document.hidden) {
     refreshMcpInstances({ quiet: true });
+    if (currentView === 'environments' && filter === 'archived') {
+      refreshPluginState({ quiet: true });
+    } else if (currentView === 'keep') {
+      refreshKeepState({ quiet: true });
+    }
   }
 }, 3000);

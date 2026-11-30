@@ -2,9 +2,9 @@
 
 # GPT Set
 
-### Windows 多账号 ChatGPT 客户端与本地 MCP 工作台
+### Windows 多账号 ChatGPT 客户端 · 插件工作台 · 本地 MCP 管理器
 
-用独立 Chromium 环境隔离 ChatGPT 登录会话；为每个环境绑定独立的本地 MCP 文件工作区与图片桥接扩展。
+用独立 Chromium 环境隔离多账号登录会话；内置可扩展插件市场、IP 自动时区对齐、JS 控制台、KeepChatGPT 增强中心与本地多实例 MCP 工作区。
 
 [![Release](https://img.shields.io/github/v/release/xieguu/gpt-set?display_name=tag&label=release)](https://github.com/xieguu/gpt-set/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)](https://github.com/xieguu/gpt-set/releases)
@@ -21,14 +21,14 @@
 
 ## 核心能力 🎯
 
-- [x] **多账号环境隔离**：每个环境拥有独立 Cookie、LocalStorage、IndexedDB、缓存和 Service Worker。
-- [x] **登录态迁移**：可批量导入、导出环境 Cookie；文件格式严格校验，失败时自动回滚新环境。
-- [x] **代理独立配置**：环境可使用系统代理，或设置 HTTP / HTTPS / SOCKS 代理。
-- [x] **本地 MCP 多实例**：每个实例独立管理工作目录、端口、Token、进程和 Cloudflare Quick Tunnel。
-- [x] **安全文件操作**：MCP 只访问指定工作目录；拒绝绝对路径、`..` 越界和符号链接。
-- [x] **图片桥接**：自动捕获 ChatGPT 生成图片，并投递至对应 MCP 工作区的收件箱。
-- [x] **可靠配置存储**：环境与 MCP 配置使用原子写入、BOM 兼容和 `.bak` 自动恢复。
-- [x] **便携式发布**：可构建为无需安装 Node.js 的 Windows x64 单文件 EXE。
+- [x] **多账号环境隔离**：每个环境拥有独立 Chromium `partition`（Cookie、LocalStorage、IndexedDB、缓存和 Service Worker 互不干扰）。
+- [x] **代理与自动时区对齐**：环境支持系统代理或独立 `HTTP / HTTPS / SOCKS4 / SOCKS5` 代理；内置可配置 **IP 自动时区与区域对齐插件**，通过 Chromium 原生协议按真实出口 IP 自动匹配城市级时区与语言。
+- [x] **可扩展插件市场与批量工作台**：支持按窗口编号（如 `#1, #3`）单选或批量执行生图无损下载、AccessToken 静默提取、图片桥接扩展管理、群发提问及自定义 `.plugin.json` 插件导入导出。
+- [x] **网页端风格 JS 控制台插件**：支持在任意环境窗口上下文运行表达式、顶层 `await` 与异步自执行脚本，内置 `$` / `$$` / `$x` / `$_` / `copy()` / `clear()` 与 `console` 分级日志捕获。
+- [x] **KeepChatGPT 独立功能中心**：将自动保活、敏感数据正则脱敏、取消审计、拦截遥测追踪、宽屏阅读、双侧头像气泡、自动续写等能力整合为原生可视化控制页，支持实时热同步与无痕卸载。
+- [x] **登录态安全迁移**：支持批量导入、导出环境 Cookie；文件格式严格校验，失败时自动清理并回滚新建环境。
+- [x] **本地 MCP 多实例与安全文件沙箱**：每个实例独立管理工作目录、端口、Bearer Token、进程和 Cloudflare Quick Tunnel；严格拦截越界路径与符号链接。
+- [x] **可靠存储与便携发布**：配置采用原子写入、BOM 兼容与 `.bak` 损坏自动恢复；可打包为无需安装 Node.js 的 Windows x64 单文件便携版 EXE。
 
 ## 快速开始 🚀
 
@@ -51,7 +51,38 @@ npm install
 npm start
 ```
 
-首次启动会迁移已有的 `local-mcp-server\.env` 默认配置，并创建 MCP 多实例配置；已有浏览器 partition 和登录状态会保留。
+首次启动会迁移已有的 `local-mcp-server\.env` 默认配置，并创建 MCP 多实例配置；已有浏览器 `partition` 和登录状态会保留。
+
+## 插件市场与多窗口工作台 🧩
+
+在顶部切换至 **「已归档 · 插件市场」**，即可管理内置插件、导入/新建自定义 `.plugin.json` 插件，并勾选任意环境编号批量运行：
+
+| 内置插件 | 类型标识 | 功能说明 |
+| --- | --- | --- |
+| **🎨 多窗口 AI 批量生图与无损下载** | `image-gen` | 向所选窗口发送生图提示词，支持简短词防风控扩展，生成后自动下载无损原图至自定义目录并回传预览 |
+| **🌐 IP 自动时区与区域对齐** | `region-align` | 通过可自由配置的 IP 判断 API 并发识别各环境代理出口的国家、城市与精确 IANA 时区，在打开窗口及跨站跳转（如结账页）时通过 Chromium CDP `Emulation` 与 `Accept-Language` 原生对齐时区和语言 |
+| **💻 JS 控制台运行器** | `js-console` | 仿 DevTools Console 交互面板，支持表达式自动求值、顶层 `await`、异步 IIFE、剪贴板 `copy()`、快捷代码片段、日志导出及一键弹出原生 DevTools |
+| **🌉 MCP 图片桥接扩展** | `image-bridge` | 统一管理各环境的 `GPT Set Image Bridge` 浏览器扩展启停，自动捕获生成图片投递至绑定 MCP 收件箱并支持同步归档 |
+| **🔑 账号 AccessToken 一键批量导出** | `token-export` | 优先通过后台会话静默读取 `/api/auth/session`，批量提取各账号 `accessToken`、邮箱与过期时间，自动生成 JSON 与 TXT |
+| **💬 多窗口群发提问与回答采集** | `chat-broadcast` | 向多个环境同步下发同一提问，等待回答完成后采集文本与窗口快照进行横向对比 |
+| **📝 多步提示词接力生图工作流** | `prompt-pipeline` | 使用 `---` 分隔多步提示词按序接力执行，最后一步自动触发无损原图下载 |
+| **🔍 多窗口会话巡检与状态快照** | `session-inspect` | 批量检测选定窗口页面连通性与登录态，采集实时画面快照归档 |
+
+### 自定义 IP 判断 API 配置说明
+
+选中 **「🌐 IP 自动时区与区域对齐」** 插件后，可在工作台直接修改并保存策略（无需改动代码）：
+- **API 列表自定义**：默认内置 `api.ip.sb`、`ipwho.is`、`ipapi.co` 并发竞速及 `chatgpt.com/cdn-cgi/trace` 兜底；可随时增删或替换为自有/带 Token 的 GeoIP 接口（兼容主流 JSON 字段与 `key=value` 文本格式）。
+- **超时与缓存保护**：可设置超时上限（默认 `2800ms`，超时自动回退环境原有时区，不阻塞窗口打开）与同代理缓存分钟数（设为 `0` 则每次打开均实时请求）。
+- **一键启停**：在左侧插件列表点击「卸载」即可全局关闭自动时区对齐并恢复系统默认。
+
+## KeepChatGPT 增强中心 🛡️
+
+点击顶部独立导航页 **「🛡️ KeepChatGPT 增强」**，可通过可视化卡片统一管理所有 ChatGPT 窗口的安全与效率增强项（基于 v35.0 能力重构适配新版 ChatGPT DOM）：
+
+- **连接保活与自动续写**：定时静默请求会话接口保持登录活跃（支持 `10 ~ 3600` 秒自定义间隔），长回复中断时自动点击「继续生成」（言无不尽）。
+- **隐私脱敏与防追踪**：支持多行正则表达式实时扫描输入框并自动剔除手机号、邮箱、密钥等敏感内容；支持关闭 `moderations` 审计请求与拦截第三方遥测追踪脚本/信标。
+- **阅读与界面增强**：支持宽屏对话布局（展示大屏，覆盖 `--thread-content-max-width`）、双侧用户/助手头像与亮暗自适应气泡（明察秋毫）、首页净化、点击头像克隆历史提问及侧边栏会话摘要（日新月异）。
+- **实时热同步**：切换任意开关立即推送至所有已打开的 ChatGPT 环境窗口，关闭总开关或单窗口卸载时无痕移除全部样式与挂载节点。
 
 ## MCP 工作流 🔌
 
@@ -59,7 +90,7 @@ npm start
 2. 指定 `1024–65535` 端口，或使用 **自动端口**。
 3. 保存后启动实例；启动结果会通过带鉴权的 `/health` 进行校验。
 4. 需要让 ChatGPT 网页端访问时，启动 Tunnel 并复制生成的 MCP 地址。
-5. 在新建或编辑浏览器环境时绑定该 MCP 实例，GPT Set 会自动写入并加载该环境的图片桥接扩展。
+5. 在新建或编辑浏览器环境时绑定该 MCP 实例；在 **「已归档 · 插件市场 → 🌉 MCP 图片桥接扩展」** 中可按需控制图片捕获扩展的启停与收件箱同步。
 
 本地实例可并行运行：
 
@@ -101,26 +132,37 @@ Get-FileHash .\client\dist\GPT-Set-0.1.0-portable.exe -Algorithm SHA256
 ## 项目结构 📁
 
 ```text
-client/                          Electron 客户端与 MCP 进程管理器
+client/                          Electron 桌面客户端主程序
+  src/main.js                    主进程入口、环境会话隔离与 IPC 调度
+  src/image-plugin.js            插件市场、批量工作台与 JS 控制台执行引擎
+  src/keep-chatgpt.js            KeepChatGPT 增强管理与页面热注入引擎
+  src/region-align.js            IP 判断 API 竞速识别与 Chromium 原生时区/语言对齐模块
+  src/mcp-manager.js             本地 MCP 多实例与 Cloudflare Tunnel 进程管理
+  src/cookie-transfer.js         环境登录态 Cookie 导入导出校验与打包
+  src/renderer.js / index.html   多视图工作台前端界面与交互逻辑
 local-mcp-server/                Streamable HTTP 本地文件 MCP 服务
-chatgpt-image-bridge-extension/  ChatGPT 图片捕获扩展
+chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 设计说明.md                       架构设计文档
 ```
 
 ## 数据与安全 🔐
 
 ```text
-%APPDATA%\gpt-set-client\environments.json       浏览器环境元数据
-%APPDATA%\gpt-set-client\mcp-instances.json      MCP 实例配置
-%APPDATA%\gpt-set-client\Partitions\             登录会话数据
-%APPDATA%\gpt-set-client\extensions\             环境专属扩展副本
+%APPDATA%\gpt-set-client\environments.json         浏览器环境元数据与区域记录
+%APPDATA%\gpt-set-client\mcp-instances.json        MCP 多实例配置
+%APPDATA%\gpt-set-client\plugin-config.json        内置插件启停状态与下载目录配置
+%APPDATA%\gpt-set-client\plugins\                  用户自定义插件包 (.plugin.json)
+%APPDATA%\gpt-set-client\keep-chatgpt-config.json  KeepChatGPT 增强中心全局配置
+%APPDATA%\gpt-set-client\region-align-config.json  IP 自动时区对齐 API 与策略配置
+%APPDATA%\gpt-set-client\Partitions\               各环境独立 Chromium 登录会话数据
+%APPDATA%\gpt-set-client\extensions\               环境专属桥接扩展副本
 ```
 
-“导入配置 / 导出配置”只处理环境元数据，不包含登录状态。“导入登录态 / 导出登录态”会迁移 Cookie，并为每条导入记录创建新的独立环境。登录态文件等同账号凭据，请只保存在可信位置，不要提交到 Git 或发送给他人。
+“导入配置 / 导出配置”只处理环境元数据，不包含登录状态。“导入登录态 / 导出登录态”会迁移 Cookie，并为每条导入记录创建新的独立环境。登录态文件与导出的 AccessToken 文件等同账号凭据，请只保存在可信位置，不要提交到 Git 或发送给他人。
 
 - MCP 默认只监听 `127.0.0.1`，对外暴露必须显式启动 Tunnel。
 - 每个 MCP 实例默认使用独立高熵 Bearer Token。
-- 删除必须显式传入 `confirm=true`。
+- 删除操作必须显式传入 `confirm=true`。
 - 不要提交 `mcp-instances.json`、`.env`、公网 Token 或 `%APPDATA%` 会话目录；查询 Token 泄露后应立即轮换。
 
 ## 开发验证
@@ -133,7 +175,7 @@ npm test --prefix local-mcp-server
 npm run test:integration --prefix client
 ```
 
-单元测试覆盖 MCP 并发刷新、进程清理和图片重试策略。集成测试使用临时目录与独立本地端口，验证 10 MiB 图片边界、鉴权、MCP 文件读写及真实进程启停；结束后自动清理，不修改已有账号或实例配置。
+单元测试（共 54 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫，以及多格式 IP 地理接口解析与 CDP 原生时区/语言对齐。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
 
 ## License
 

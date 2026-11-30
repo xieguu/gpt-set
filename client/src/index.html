@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>GPT Set</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -11,9 +11,10 @@
   <header>
     <div>
       <h1>GPT Set</h1>
-      <p>独立浏览器环境 · 多账号会话隔离 · 多 MCP 实例</p>
+      <p>独立浏览器环境 · 多账号会话隔离 · 多 MCP 实例 · 可扩展插件市场</p>
     </div>
     <div class="header-actions">
+      <button id="export-tokens-shortcut" class="primary">🔑 导出 AccessToken</button>
       <button id="import" class="secondary">导入配置</button>
       <button id="export" class="secondary">导出配置</button>
       <button id="import-sessions" class="secondary">导入登录态</button>
@@ -25,9 +26,10 @@
     <section class="toolbar">
       <div class="toolbar-left">
         <div class="tabs">
-        <button class="tab active" data-filter="active">使用中</button>
-        <button class="tab" data-filter="archived">已归档</button>
-        <button class="tab" id="mcp-address">MCP 地址</button>
+          <button class="tab active" data-filter="active">使用中</button>
+          <button class="tab" data-filter="archived">已归档 · 插件市场</button>
+          <button class="tab" id="keep-chatgpt-tab">🛡️ KeepChatGPT 增强</button>
+          <button class="tab" id="mcp-address">MCP 地址</button>
         </div>
         <input id="environment-search" type="search" placeholder="搜索环境、地址或代理" aria-label="搜索环境" />
       </div>
@@ -43,7 +45,6 @@
       </div>
       <div class="mcp-actions">
         <button id="manage-mcp" class="secondary">管理 MCP</button>
-        <button id="open-extension" class="secondary">打开图片桥接扩展</button>
       </div>
     </section>
 
@@ -53,6 +54,449 @@
       <button id="empty-add" class="primary">创建首个环境</button>
     </section>
     <section id="environment-list" class="grid" aria-live="polite"></section>
+
+    <!-- 已归档界面下的可扩展插件市场与插件工作台 -->
+    <section id="plugin-market" class="plugin-market" hidden>
+      <aside class="plugin-sidebar">
+        <div class="plugin-sidebar-head">
+          <div class="sidebar-title-row">
+            <div>
+              <h2>🧩 插件市场</h2>
+              <p id="plugin-market-summary">支持安装、自建、导入与导出插件</p>
+            </div>
+            <button type="button" class="primary small" id="create-plugin-btn">+ 新增插件</button>
+          </div>
+          <div class="plugin-market-toolbar">
+            <button type="button" class="secondary small" id="import-plugin-btn">📥 导入 (.json)</button>
+            <button type="button" class="secondary small" id="open-plugins-dir-btn">📂 插件目录</button>
+            <button type="button" class="secondary small" id="open-plugin-docs-btn">📖 规范与接口</button>
+          </div>
+          <input id="plugin-market-search" type="search" placeholder="搜索插件名称、分类或功能…" aria-label="搜索插件" />
+          <div class="plugin-filter-tabs">
+            <button type="button" class="plugin-filter-btn active" data-plugin-filter="all">全部</button>
+            <button type="button" class="plugin-filter-btn" data-plugin-filter="installed">已安装</button>
+            <button type="button" class="plugin-filter-btn" data-plugin-filter="market">未安装</button>
+          </div>
+        </div>
+
+        <div id="plugin-catalog-list" class="plugin-catalog-list"></div>
+
+        <details class="archived-drawer" id="archived-drawer">
+          <summary>📦 已归档环境 (<span id="archived-count">0</span>)</summary>
+          <div id="archived-drawer-body" class="archived-drawer-body"></div>
+        </details>
+      </aside>
+
+      <section class="plugin-workbench">
+        <div class="workbench-head">
+          <div>
+            <div class="workbench-title-line">
+              <h2 id="workbench-plugin-title">🎨 多窗口 AI 批量生图与无损下载</h2>
+              <span id="workbench-plugin-badge" class="plugin-badge">已安装 · v1.2.0</span>
+            </div>
+            <p id="workbench-plugin-desc">选择目标窗口编号并输入文本，自动执行生图、右上角第 3 个按钮 [↓] 下载原图并回传展示。</p>
+          </div>
+          <div class="workbench-head-actions">
+            <button type="button" class="secondary small" id="workbench-open-bridge-ext" hidden>📂 扩展源码目录</button>
+            <button type="button" class="secondary small" id="workbench-edit-plugin">编辑插件</button>
+            <button type="button" class="secondary small" id="workbench-export-plugin">导出插件</button>
+            <button type="button" class="secondary small" id="plugin-refresh-state">刷新窗口状态</button>
+          </div>
+        </div>
+
+        <div class="workbench-section">
+          <div class="section-title-row">
+            <strong>1. 选择目标窗口编号（可单选或多选批量执行）</strong>
+            <div class="quick-select-actions">
+              <input id="plugin-number-input" type="text" placeholder="输入编号，如 3 或 1,3" aria-label="按编号选择窗口" />
+              <button type="button" class="secondary small" id="plugin-select-open">仅选已打开</button>
+              <button type="button" class="secondary small" id="plugin-select-all">全选</button>
+              <button type="button" class="secondary small" id="plugin-select-none">清空</button>
+            </div>
+          </div>
+          <div id="plugin-window-list" class="plugin-window-grid"></div>
+        </div>
+
+        <div class="workbench-section" id="workbench-dir-section">
+          <strong id="workbench-dir-label">2. 自定义图片/结果下载地址（保存目录）</strong>
+          <div class="input-action-row">
+            <input id="plugin-download-dir" type="text" placeholder="选择生成的原图或结果保存目录…" />
+            <button type="button" class="secondary" id="plugin-pick-dir">选择目录</button>
+            <button type="button" class="secondary" id="plugin-open-dir">打开目录</button>
+          </div>
+        </div>
+
+        <!-- 可配置 IP 自动时区与区域对齐设置面板 -->
+        <div class="workbench-section region-config-section" id="workbench-region-section" hidden>
+          <div class="section-title-row">
+            <strong>2. IP 判断 API 与自动时区策略配置（可随时修改，保存即全局生效）</strong>
+            <div class="quick-select-actions">
+              <button type="button" class="secondary small" id="region-reset-config-btn">↺ 恢复默认接口</button>
+              <button type="button" class="primary small" id="region-save-config-btn">💾 保存策略配置</button>
+            </div>
+          </div>
+
+          <div class="region-toggle-grid">
+            <label class="check region-check-card">
+              <input type="checkbox" id="region-auto-align" checked />
+              <span><strong>打开环境时自动检测 IP 对齐时区</strong><small>每次打开窗口前自动请求下方 API 并在 Chromium 内核层写入真实出口时区</small></span>
+            </label>
+            <label class="check region-check-card">
+              <input type="checkbox" id="region-sync-locale" checked />
+              <span><strong>同步对齐浏览器语言与请求头</strong><small>根据出口国家自动匹配 <code>navigator.language</code> 与 <code>Accept-Language</code></small></span>
+            </label>
+            <label class="check region-check-card">
+              <input type="checkbox" id="region-persist-env" checked />
+              <span><strong>自动回写环境时区配置</strong><small>将识别出的最新时区与语言同步存入环境卡片配置中</small></span>
+            </label>
+          </div>
+
+          <div class="twocol region-num-row">
+            <label>API 超时上限（毫秒，超时不卡窗口自动回退）
+              <input type="number" id="region-timeout-ms" min="800" max="15000" step="100" value="2800" />
+            </label>
+            <label>同代理检测结果缓存时长（分钟，填 0 每次强制实时请求）
+              <input type="number" id="region-cache-ttl" min="0" max="1440" step="1" value="10" />
+            </label>
+          </div>
+
+          <label class="region-textarea-label">IP 判断 API 地址列表（每行一个 URL，并发竞速优先采用返回精确城市时区的接口；支持随时替换或填入带 Token 的私有接口）
+            <textarea id="region-api-endpoints" rows="4" spellcheck="false" placeholder="每行填写一个返回 JSON 或 trace 文本的 IP 地理接口 URL…"></textarea>
+          </label>
+
+          <details class="region-override-details">
+            <summary>高级可选：国家码默认时区覆盖规则（仅当接口只返回国家码而无精确城市时区时生效）</summary>
+            <textarea id="region-country-overrides" rows="2" spellcheck="false" placeholder="每行一条：国家码=IANA时区,语言（例如：US=America/Los_Angeles,en-US）"></textarea>
+          </details>
+        </div>
+
+        <!-- 仿网页端 DevTools Console 交互式 JS 控制台面板 -->
+        <div class="workbench-section devtools-console-section" id="workbench-console-section" hidden>
+          <div class="devtools-toolbar">
+            <div class="devtools-toolbar-left">
+              <button type="button" class="secondary small" id="console-clear-btn" title="清空控制台输出 (Ctrl+L)">🚫 清空</button>
+              <div class="devtools-level-tabs" role="tablist" aria-label="日志级别过滤">
+                <button type="button" class="devtools-level-btn active" data-console-level="all">全部</button>
+                <button type="button" class="devtools-level-btn" data-console-level="log">日志</button>
+                <button type="button" class="devtools-level-btn" data-console-level="warn">警告</button>
+                <button type="button" class="devtools-level-btn" data-console-level="error">错误</button>
+              </div>
+              <input id="console-filter-input" type="search" placeholder="过滤控制台输出…" aria-label="过滤控制台输出" />
+            </div>
+            <div class="devtools-toolbar-right">
+              <select id="console-snippet-select" aria-label="插入快捷 JS 片段">
+                <option value="">⚡ 快捷 JS 片段…</option>
+                <option value="biz-promo">🎁 Business 首月免费结账链接生成</option>
+                <option value="page-info">📄 页面标题 / URL / 元素统计</option>
+                <option value="auth-session">🔑 读取当前会话 (/api/auth/session)</option>
+                <option value="chat-messages">💬 提取当前对话消息列表</option>
+                <option value="generated-images">🖼 获取页面生成图片尺寸与链接</option>
+                <option value="storage-keys">🗄 查看 LocalStorage 键值摘要</option>
+                <option value="fill-composer">✍️ 向对话输入框填入测试文本</option>
+              </select>
+              <button type="button" class="secondary small" id="console-export-log-btn" title="导出当前控制台输出为文本文件">💾 导出日志</button>
+              <button type="button" class="secondary small" id="console-open-devtools-btn" title="在勾选窗口弹出原生 Chromium DevTools (F12)">🛠 原生 DevTools</button>
+            </div>
+          </div>
+
+          <div class="devtools-console-shell">
+            <div id="console-output-stream" class="devtools-output-stream" role="log" aria-live="polite"></div>
+            <div class="devtools-prompt-box">
+              <span class="console-chevron prompt" aria-hidden="true">&gt;</span>
+              <textarea id="console-code-input" rows="3" spellcheck="false" placeholder="输入 JavaScript 表达式或 async 代码（支持 $、$$、$x、$_、copy()、clear()、console.log/warn/error/table）…"></textarea>
+            </div>
+            <div class="devtools-prompt-footer">
+              <label class="check console-enter-opt">
+                <input id="console-enter-to-run" type="checkbox" checked />
+                <span>Enter 直接运行（Shift+Enter 换行 · Ctrl+Enter 强制运行 · ↑/↓ 历史命令）</span>
+              </label>
+              <div class="devtools-run-actions">
+                <span id="console-run-status" class="muted-text">就绪</span>
+                <button type="button" class="secondary small" id="console-copy-last-btn">📋 复制最近返回值</button>
+                <button type="button" class="primary small" id="console-run-btn">▶ 运行代码</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench-section" id="workbench-prompt-section">
+          <strong id="workbench-prompt-label">3. 输入发送文本（生图提示词）</strong>
+          <textarea id="plugin-prompt" rows="3" placeholder="输入要发送到选中窗口的文本…">生成图片：动漫美女</textarea>
+          <div class="workbench-options" id="workbench-enhance-wrap">
+            <label class="check">
+              <input id="plugin-auto-enhance" type="checkbox" checked />
+              自动优化简短提示词（防止触发内容安全拦截；若被拦截自动切换安全唯美提示词重试）
+            </label>
+          </div>
+          <div class="workbench-actions">
+            <button type="button" class="primary" id="plugin-run-generate">🚀 发送到选中窗口并自动下载原图</button>
+            <button type="button" class="secondary" id="plugin-run-download-only">⬇ 仅从选中窗口下载当前最新原图</button>
+            <button type="button" class="secondary" id="plugin-copy-all-tokens" hidden>📋 复制全部有效 Token</button>
+            <button type="button" class="secondary" id="plugin-copy-all-json" hidden>{ } 复制全部 JSON</button>
+          </div>
+        </div>
+
+        <div class="workbench-section" id="workbench-gallery-section">
+          <div class="section-title-row">
+            <strong>4. 执行进度与返回结果画廊</strong>
+            <span id="plugin-result-summary" class="muted-text">等待执行…</span>
+          </div>
+          <div id="plugin-progress-list" class="plugin-progress-list" hidden></div>
+          <div id="plugin-gallery" class="plugin-gallery">
+            <div class="plugin-gallery-empty">在左侧插件市场选择插件、勾选目标窗口编号并点击执行，返回的原图与结果将展示在此处。</div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- KeepChatGPT 独立可视化增强功能中心 -->
+    <section id="keep-page" class="keep-page" hidden>
+      <div class="keep-hero">
+        <div class="keep-hero-info">
+          <div class="keep-hero-title-row">
+            <h2>🛡️ KeepChatGPT 安全与效率增强中心</h2>
+            <span id="keep-master-badge" class="plugin-badge">已全局启用 · v35.0 内核</span>
+          </div>
+          <p>将自动保活、敏感数据脱敏、取消审计、拦截跟踪、宽屏阅读、自动续写等能力转化为原生可视化功能模块，修改任意开关将实时同步至所有已打开的 ChatGPT 环境窗口。</p>
+        </div>
+        <div class="keep-hero-actions">
+          <label class="keep-master-toggle" title="开启或关闭 KeepChatGPT 全局增强">
+            <span>全局总开关</span>
+            <input type="checkbox" data-keep-toggle="enabled" checked />
+            <span class="keep-switch-ui"></span>
+          </label>
+          <button type="button" class="primary" id="keep-sync-open-btn">⚡ 同步到已打开窗口</button>
+          <button type="button" class="secondary" id="keep-refresh-btn">🔄 刷新状态</button>
+        </div>
+      </div>
+
+      <div class="keep-kpi-grid">
+        <div class="keep-kpi-card">
+          <span>运行模式</span>
+          <strong id="keep-kpi-mode">全局自动挂载</strong>
+        </div>
+        <div class="keep-kpi-card">
+          <span>会话保活频率</span>
+          <strong id="keep-kpi-interval">每 50 秒刷新</strong>
+        </div>
+        <div class="keep-kpi-card">
+          <span>已挂载活动窗口</span>
+          <strong id="keep-kpi-windows">0 / 0 个打开窗口</strong>
+        </div>
+        <div class="keep-kpi-card">
+          <span>累计拦截遥测与脱敏</span>
+          <strong id="keep-kpi-stats">拦截 0 · 脱敏 0</strong>
+        </div>
+      </div>
+
+      <div class="keep-feature-grid">
+        <!-- 1. 通用与会话保活 -->
+        <article class="keep-card">
+          <div class="keep-card-head">
+            <h3>⚡ 通用与会话保活</h3>
+            <span>防挂机掉线 · 自动注入</span>
+          </div>
+          <div class="keep-item-list">
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>打开环境窗口时自动挂载</strong>
+                <small>进入或刷新 chatgpt.com 页面时自动注入并应用全部已勾选功能</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="autoInject" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>自动刷新 / 保持活跃 (Keep Alive)</strong>
+                <small>后台定时静默请求 /api/auth/session 刷新凭证，避免长时间闲置报错</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="keepAlive" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <div class="keep-control-box">
+              <div class="keep-control-label">
+                <strong>调整保活间隔（秒）</strong>
+                <small>建议 50 秒以上，长时间后台挂机常用 300 ~ 900 秒</small>
+              </div>
+              <div class="keep-interval-bar">
+                <input id="keep-interval-input" type="number" min="10" max="3600" step="5" value="50" />
+                <button type="button" class="secondary small" data-keep-preset-interval="50">50s</button>
+                <button type="button" class="secondary small" data-keep-preset-interval="180">180s</button>
+                <button type="button" class="secondary small" data-keep-preset-interval="900">900s</button>
+                <button type="button" class="primary small" id="keep-save-interval-btn">应用</button>
+              </div>
+            </div>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>网页侧边栏显示 KeepChatGPT 状态胶囊</strong>
+                <small>在 ChatGPT 左上角导航栏展示运行徽标；关闭后则为纯无感后台模式</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="showInPageBadge" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+          </div>
+        </article>
+
+        <!-- 2. 隐私与数据安全 -->
+        <article class="keep-card">
+          <div class="keep-card-head">
+            <h3>🔒 隐私与数据安全</h3>
+            <span>防泄密 · 去审计 · 屏蔽追踪</span>
+          </div>
+          <div class="keep-item-list">
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>数据安全自动脱敏 (Data Security)</strong>
+                <small>在聊天输入框打字或粘贴时实时匹配下方正则，自动剔除敏感内容并告警</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="dataSecurity" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>取消内容审计 (Cancel Audit)</strong>
+                <small>拦截 /backend-api/moderations 审核请求并自动关闭会话请求 supports_modapi</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="cancelAudit" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>拦截遥测与隐私跟踪 (Intercept Tracking)</strong>
+                <small>屏蔽 Google Analytics、Datadog、Sentry、Intercom、Statsig、Beacons 等追踪器</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="interceptTracking" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <div class="keep-control-box">
+              <div class="keep-control-head-inline">
+                <div>
+                  <strong>敏感数据正则拦截规则（每行一条正则）</strong>
+                  <small>命中任意规则将立即从输入框移除并弹出脱敏提示</small>
+                </div>
+                <div class="keep-inline-btns">
+                  <button type="button" class="secondary small" id="keep-reset-rules-btn">恢复默认</button>
+                  <button type="button" class="primary small" id="keep-save-rules-btn">保存规则</button>
+                </div>
+              </div>
+              <textarea id="keep-rules-textarea" rows="4" spellcheck="false" placeholder="每行输入一条正则表达式，例如手机号、内网域名、邮箱后缀…"></textarea>
+            </div>
+          </div>
+        </article>
+
+        <!-- 3. 界面与阅读体验 -->
+        <article class="keep-card">
+          <div class="keep-card-head">
+            <h3>🖥️ 界面与阅读体验</h3>
+            <span>大屏 · 净化 · 自动续写</span>
+          </div>
+          <div class="keep-item-list">
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>展示大屏模式 (Wide Screen)</strong>
+                <small>突破默认窄栏限制，自动拓展对话与代码区域最大宽度至 92rem</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="wideScreen" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>明察秋毫 (Keen Observation)</strong>
+                <small>为用户与 ChatGPT 消息气泡两侧分别展示头像，增强长对话阅读辨识度</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="keenObservation" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>言无不尽 (Speak Completely)</strong>
+                <small>当长回答中断出现「继续生成 / Continue generating」按钮时自动点击续写</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="speakCompletely" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>净化页面 (Purify Page)</strong>
+                <small>隐藏首页快捷提示卡片与输入框底部免责声明小字，保持界面清爽</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="purifyPage" />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>克隆对话 (Clone Chat)</strong>
+                <small>开启明察秋毫后，点击已发送消息右侧用户头像即可一键将该提问复制回输入框</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="cloneChat" />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>日新月异 (More Chat Info)</strong>
+                <small>在左侧边栏历史对话条目展示最后更新时间与最新回复摘要</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="everChanging" />
+              <span class="keep-switch-ui"></span>
+            </label>
+          </div>
+        </article>
+
+        <!-- 4. 外观调试与多窗口实时状态 -->
+        <article class="keep-card">
+          <div class="keep-card-head">
+            <h3>🎨 外观调试与窗口挂载监控</h3>
+            <span>主题色调 · 单窗口精准控制</span>
+          </div>
+          <div class="keep-item-list">
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>暗色徽标与提示框主题 (Dark Mode)</strong>
+                <small>页内 KeepChatGPT 胶囊与脱敏提示框使用深色高对比主题</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="darkTheme" checked />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <div class="keep-control-box">
+              <div class="keep-control-head-inline">
+                <strong>侧边栏徽标色调偏移</strong>
+                <span id="keep-hue-label" class="muted-text">0°（默认色调）</span>
+              </div>
+              <input id="keep-hue-slider" type="range" min="-180" max="180" step="1" value="0" />
+            </div>
+
+            <label class="keep-switch-row">
+              <div class="keep-item-text">
+                <strong>显示网页右下角保活调试浮窗 (Show Debug)</strong>
+                <small>在 ChatGPT 页面右下角实时展示保活计数、间隔与会话过期时间</small>
+              </div>
+              <input type="checkbox" data-keep-toggle="showDebug" />
+              <span class="keep-switch-ui"></span>
+            </label>
+
+            <div class="keep-control-box">
+              <div class="keep-control-head-inline">
+                <strong>环境窗口实时挂载状态</strong>
+                <span id="keep-window-summary" class="muted-text">读取中…</span>
+              </div>
+              <div id="keep-window-list" class="keep-window-list"></div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
 
     <section id="mcp-page" class="mcp-page" hidden>
       <div class="mcp-page-head">
@@ -101,8 +545,7 @@
           <option value="">默认 MCP 实例（自动）</option>
         </select>
       </label>
-      <label class="check"><input name="imageBridgeEnabled" type="checkbox" checked /> 在此浏览器环境启用图片桥接扩展</label>
-      <p class="hint">登录数据只保存在此环境的 Chromium partition 中；复制配置不会复制登录状态。绑定 MCP 后，环境可使用对应实例的工作目录和地址。</p>
+      <p class="hint">登录数据只保存在此环境的 Chromium partition 中；复制配置不会复制登录状态。绑定 MCP 后，环境可使用对应实例的工作目录和地址（图片桥接扩展现统一在「插件市场」中管理）。</p>
       <div class="dialog-actions">
         <button type="button" class="secondary" id="cancel">取消</button>
         <button class="primary" value="default">保存环境</button>
@@ -135,6 +578,119 @@
       <div class="dialog-actions">
         <button type="button" class="secondary" id="cancel-mcp">取消</button>
         <button class="primary" value="default">保存实例</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 新增 / 编辑插件弹窗 -->
+  <dialog id="plugin-dialog">
+    <form id="plugin-form" method="dialog">
+      <div class="dialog-title">
+        <h2 id="plugin-dialog-title">新增自定义插件</h2>
+        <button type="button" class="icon" id="close-plugin-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="twocol">
+        <label>插件名称<input required maxlength="80" name="name" placeholder="例如：二次元角色批量生图" /></label>
+        <label>图标与分类
+          <div class="twocol">
+            <input maxlength="4" name="icon" value="⚡" placeholder="图标" />
+            <input maxlength="32" name="category" value="自定义工作流" placeholder="分类" />
+          </div>
+        </label>
+      </div>
+      <div class="twocol">
+        <label>插件执行引擎类型
+          <select name="type" id="plugin-type-select">
+            <option value="image-gen">🎨 AI 生图并点击右上角 [↓] 下载无损原图</option>
+            <option value="image-bridge">🌉 MCP 图片桥接扩展与收件箱同步</option>
+            <option value="region-align">🌐 IP 自动时区与区域对齐</option>
+            <option value="js-console">💻 JS 控制台代码运行器 (DevTools Console)</option>
+            <option value="token-export">🔑 账号会话 AccessToken 一键批量导出</option>
+            <option value="chat-broadcast">💬 多窗口群发文本并采集回复快照</option>
+            <option value="prompt-pipeline">📝 多步提示词接力工作流（用 --- 分隔步骤）</option>
+            <option value="session-inspect">🔍 多窗口登录状态巡检与画面快照</option>
+            <option value="custom-script">🔧 自定义页面 JavaScript 脚本执行</option>
+          </select>
+        </label>
+        <label>版本号<input maxlength="24" name="version" value="1.0.0" /></label>
+      </div>
+      <label>插件功能简介
+        <input maxlength="300" name="description" placeholder="简要描述该插件的用途与自动化流程…" />
+      </label>
+      <label>默认发送文本 / 提示词模板（多步接力请用 --- 分隔每一步）
+        <textarea name="defaultPrompt" rows="3" placeholder="例如：生成图片：日系动漫少女，樱花树下微笑"></textarea>
+      </label>
+      <label id="plugin-custom-script-wrap" hidden>自定义页面脚本 (JavaScript，在目标窗口上下文中执行)
+        <textarea name="customScript" rows="4" placeholder="例如：return document.title;"></textarea>
+      </label>
+      <label class="check"><input name="autoEnhance" type="checkbox" checked /> 默认开启生图提示词防风控自动优化</label>
+      <p class="hint">支持模板变量：<code>{{prompt}}</code>（工作台输入）、<code>{{envIndex}}</code>（窗口编号）、<code>{{envName}}</code>（环境名称）、<code>{{date}}</code>、<code>{{time}}</code>。保存后写入本地 plugins 目录。</p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" id="open-docs-from-create">查看接口文档</button>
+        <button type="button" class="secondary" id="cancel-plugin-dialog">取消</button>
+        <button class="primary" value="default">保存插件</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 插件开发规范与自定义接口说明弹窗 -->
+  <dialog id="plugin-docs-dialog" style="width:min(780px,94vw);">
+    <form method="dialog">
+      <div class="dialog-title">
+        <h2>📖 GPT Set 插件开发规范与自定义接口文档</h2>
+        <button type="button" class="icon" id="close-plugin-docs" aria-label="关闭">×</button>
+      </div>
+      <div style="max-height:66vh;overflow-y:auto;padding-right:6px;font-size:13px;line-height:1.65;color:#c9daf8;">
+        <h3 style="color:#fff;margin:8px 0 6px;">1. 插件包 (.plugin.json) 规则与目录</h3>
+        <p>所有自定义插件均保存在 <code>%APPDATA%\gpt-set-client\plugins\*.plugin.json</code>，放入该目录或点击「📥 导入」即可自动加载到插件市场。</p>
+        <pre style="background:#080e1c;border:1px solid #26395e;border-radius:8px;padding:10px;color:#8ef0ad;overflow-x:auto;font-size:12px;">{
+  "id": "custom-anime-workflow",
+  "name": "二次元角色批量生图",
+  "icon": "🎨",
+  "version": "1.0.0",
+  "category": "图像生成",
+  "type": "image-gen",
+  "description": "向所选编号窗口发送生图指令并点击右上角 [↓] 直存无损原图",
+  "defaultPrompt": "生成图片：日系动漫风格，{{prompt}}，唯美清新插画（窗口 #{{envIndex}}）",
+  "customScript": "",
+  "autoEnhance": true
+}</pre>
+
+        <h3 style="color:#fff;margin:14px 0 6px;">2. 八种内置执行引擎类型 (type)</h3>
+        <ul style="margin:4px 0 10px;padding-left:20px;">
+          <li><code>image-gen</code>：填入提示词 → 像素校验防误触语音 → 点击蓝色发送圆钮 [↑] → 等待生图画面稳定 → 打开大图点击右上角第 3 个下载按钮 [↓] → <code>will-download</code> 免弹窗直存原图到自定义目录。</li>
+          <li><code>image-bridge</code>：统一管理并向目标浏览器环境注入/卸载 GPT Set Image Bridge 扩展，自动捕获页面生成图片投递至绑定 MCP 收件箱（<code>.chatgpt-image-inbox</code>），支持同步归档已捕获图片。</li>
+          <li><code>js-console</code>：仿网页端 DevTools 控制台，在选定窗口实时运行任意表达式或 <code>async/await</code> JS 代码，捕获 <code>console.log/warn/error/table</code> 输出与返回值，内置 <code>$</code>、<code>$$</code>、<code>$x</code>、<code>$_</code>、<code>copy()</code>、<code>clear()</code>。</li>
+          <li><code>token-export</code>：读取所选账号环境的 <code>/api/auth/session</code>，一键批量提取并导出 <code>accessToken</code>、账号邮箱与过期时间（自动生成 JSON 与 TXT 汇总文件）。</li>
+          <li><code>chat-broadcast</code>：向多个勾选编号窗口批量发送文本提问，等待回答稳定后提取回答文本摘要并保存窗口高清快照。</li>
+          <li><code>prompt-pipeline</code>：支持用单独一行 <code>---</code> 分隔多步提示词，按顺序在目标窗口接力执行，最后一步自动触发原图下载。</li>
+          <li><code>session-inspect</code>：批量巡检所选编号窗口的登录状态与页面连通性，采集实时窗口快照。</li>
+          <li><code>custom-script</code>：在目标窗口注入 <code>window.__gptSetPlugin</code> SDK 并执行自定义 JS 脚本。</li>
+        </ul>
+
+        <h3 style="color:#fff;margin:14px 0 6px;">3. 模板变量占位符规则</h3>
+        <p>在 <code>defaultPrompt</code> 或工作台输入框中可使用：<code>{{prompt}}</code>（工作台当前输入）、<code>{{envIndex}}</code>（窗口编号如 <code>1, 2, 3</code>）、<code>{{envName}}</code>（环境名称）、<code>{{envId}}</code>、<code>{{date}}</code>、<code>{{time}}</code>。</p>
+
+        <h3 style="color:#fff;margin:14px 0 6px;">4. 自定义脚本接口 (window.__gptSetPlugin)</h3>
+        <p>当 <code>type === "custom-script"</code> 时，脚本可直接使用注入的 <code>__gptSetPlugin</code> 对象，并可通过返回值驱动主进程原生生图或下载：</p>
+        <pre style="background:#080e1c;border:1px solid #26395e;border-radius:8px;padding:10px;color:#a9d8ff;overflow-x:auto;font-size:12px;">// 可用上下文与 DOM 辅助方法：
+// __gptSetPlugin.env => { id, index, name, baseUrl }
+// __gptSetPlugin.input => { prompt, downloadDir, autoEnhance }
+// __gptSetPlugin.findComposer() / __gptSetPlugin.getLatestReplyText()
+// __gptSetPlugin.findGeneratedImages() / __gptSetPlugin.openLatestImageLightbox()
+// __gptSetPlugin.clickLightboxDownload()
+
+// 返回结构化指令驱动主进程 C++ 原生生图与免弹窗下载：
+return {
+  nextAction: 'generate-image', // 或 'download-latest-image'
+  prompt: '生成图片：' + __gptSetPlugin.input.prompt + '，樱花树下唯美插画'
+};</pre>
+
+        <h3 style="color:#fff;margin:14px 0 6px;">5. 主界面 Preload 接口 (window.gptSet)</h3>
+        <p>完整文档已保存在项目目录 <code>docs/插件开发规范与接口文档.md</code>，包含 <code>window.gptSet.runPluginImageBatch</code>、<code>savePlugin</code>、<code>importPlugin</code>、<code>exportPlugin</code> 及本地 MCP <code>/bridge/capture</code> 接口说明。</p>
+      </div>
+      <div class="dialog-actions">
+        <button class="primary" value="default">知道了</button>
       </div>
     </form>
   </dialog>

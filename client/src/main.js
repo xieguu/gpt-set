@@ -1,9 +1,12 @@
-const { app, BrowserWindow, session, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, session, ipcMain, shell, dialog, clipboard } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { McpManager, stripBom } = require('./mcp-manager');
 const { LIMITS: COOKIE_TRANSFER_LIMITS, buildPackage, parsePackage, cookieToSetDetails } = require('./cookie-transfer');
+const { ImagePluginManager } = require('./image-plugin');
+const { KeepChatGptManager } = require('./keep-chatgpt');
+const { RegionAlignManager } = require('./region-align');
 
 const DEFAULT_URL = 'https://chatgpt.com/';
 const USER_DATA_DIRECTORY = 'gpt-set-client';
@@ -16,6 +19,9 @@ let mainWindow;
 let environments = [];
 let environmentsConfigError = null;
 let mcpManager;
+let imagePluginManager;
+let keepChatGptManager;
+let regionAlignManager;
 let environmentWriteQueue = Promise.resolve();
 const activeEnvironmentSessions = new Set();
 const extensionSignatures = new Map();
@@ -156,6 +162,9 @@ function normalizeMcpInstanceId(value) {
 function sanitizeInput(input, current = {}) {
   const name = String(input.name || '').trim();
   if (!name || name.length > 80) throw new Error('环境名称必须为 1–80 个字符。');
+  const nextBridgeEnabled = input.imageBridgeEnabled === undefined
+    ? (current.imageBridgeEnabled !== false)
+    : (input.imageBridgeEnabled === true || input.imageBridgeEnabled === 'on');
   return {
     ...current,
     name,
@@ -164,12 +173,20 @@ function sanitizeInput(input, current = {}) {
     proxy: normalizeProxy(String(input.proxy || '').trim()),
     locale: String(input.locale || 'zh-CN').trim().slice(0, 32) || 'zh-CN',
     timezone: String(input.timezone || 'Asia/Shanghai').trim().slice(0, 64) || 'Asia/Shanghai',
-    imageBridgeEnabled: input.imageBridgeEnabled === true || input.imageBridgeEnabled === 'on',
+    imageBridgeEnabled: nextBridgeEnabled,
     mcpInstanceId: normalizeMcpInstanceId(
       Object.prototype.hasOwnProperty.call(input, 'mcpInstanceId') ? input.mcpInstanceId : current.mcpInstanceId,
     ),
     updatedAt: new Date().toISOString(),
   };
+}
+
+function isImageBridgePluginEnabled() {
+  return imagePluginManager ? imagePluginManager.isImageBridgeInstalled() : true;
+}
+
+function effectiveImageBridgeEnabled(environment) {
+  return isImageBridgePluginEnabled() && environment.imageBridgeEnabled !== false;
 }
 
 function chromiumUserAgent() {
@@ -191,7 +208,7 @@ function bridgeConfigForEnvironment(environment) {
   return {
     endpoint: `http://127.0.0.1:${instance.port}/bridge/capture`,
     token: instance.token,
-    enabled: environment.imageBridgeEnabled !== false,
+    enabled: effectiveImageBridgeEnabled(environment),
     managed: true,
   };
 }
@@ -285,11 +302,21 @@ async function unloadImageBridgeExtension(browserSession, environment) {
 
 async function applyImageBridgeExtension(environment, { force = false } = {}) {
   const browserSession = session.fromPartition(environment.partition);
-  if (environment.imageBridgeEnabled === false) {
+  if (!effectiveImageBridgeEnabled(environment)) {
     await unloadImageBridgeExtension(browserSession, environment);
+    for (const win of environmentWindows.get(environment.id) || []) {
+      if (!win.isDestroyed()) {
+        win.webContents.executeJavaScript('document.querySelector("#gpt-set-image-assistant")?.remove()').catch(() => {});
+      }
+    }
     return;
   }
   await loadImageBridgeExtension(browserSession, environment, { force });
+}
+
+async function syncAllActiveImageBridges() {
+  const targets = environments.filter((environment) => activeEnvironmentSessions.has(environment.id));
+  await Promise.allSettled(targets.map((environment) => applyImageBridgeExtension(environment, { force: true })));
 }
 
 async function syncImageBridgeForInstance(instanceId) {
@@ -306,7 +333,13 @@ function configureChildWindow(child, environment) {
     if (!windows?.size) environmentWindows.delete(environment.id);
   });
   child.removeMenu();
-  child.webContents.setUserAgent(chromiumUserAgent());
+  const childUa = chromiumUserAgent();
+  child.webContents.setUserAgent(childUa);
+  if (regionAlignManager) {
+    regionAlignManager.attachWindowLifecycle(child, environment, childUa);
+    const childRegion = regionAlignManager.effectiveRegionForEnvironment(environment, regionAlignManager.envStatus.get(environment.id));
+    regionAlignManager.applyCdpRegionToWebContents(child.webContents, childRegion, childUa).catch(() => {});
+  }
   child.webContents.on('will-navigate', (event, url) => {
     if (url !== 'about:blank' && !url.startsWith('https://')) event.preventDefault();
   });
@@ -343,10 +376,16 @@ async function openEnvironment(id) {
   const browserSession = session.fromPartition(environment.partition);
   activeEnvironmentSessions.add(environment.id);
   configureSession(browserSession);
-  if (environment.imageBridgeEnabled !== false) await loadImageBridgeExtension(browserSession, environment);
-  browserSession.setUserAgent(chromiumUserAgent());
+  imagePluginManager?.attachSessionDownloadInterceptor(browserSession);
+  await applyImageBridgeExtension(environment);
+  const ua = chromiumUserAgent();
+  browserSession.setUserAgent(ua);
   const proxyRules = environment.proxy ? normalizeProxy(environment.proxy) : '';
   await browserSession.setProxy(proxyRules ? { proxyRules } : { mode: 'system' });
+  const alignedRegion = await regionAlignManager?.alignBeforeWindowOpen(environment, browserSession, {
+    userAgent: ua,
+    normalizeProxy,
+  });
 
   const win = new BrowserWindow({
     width: environment.windowBounds?.width || 1280,
@@ -365,9 +404,14 @@ async function openEnvironment(id) {
   if (!environmentWindows.has(environment.id)) environmentWindows.set(environment.id, new Set());
   environmentWindows.get(environment.id).add(win);
   win.removeMenu();
-  win.webContents.setUserAgent(chromiumUserAgent());
+  win.webContents.setUserAgent(ua);
+  regionAlignManager?.attachWindowLifecycle(win, environment, ua);
+  if (alignedRegion?.region) {
+    await regionAlignManager?.applyCdpRegionToWebContents(win.webContents, alignedRegion.region, ua);
+  }
   win.webContents.setWindowOpenHandler(({ url }) => securePopupOptions(url, environment));
   win.webContents.on('did-create-window', (child) => configureChildWindow(child, environment));
+  keepChatGptManager?.attachWindowAutoInject(win, environment.id);
   win.on('close', () => {
     const bounds = win.getBounds();
     const existing = environments.find((item) => item.id === environment.id);
@@ -670,6 +714,144 @@ function registerEnvironmentHandlers() {
   });
 }
 
+function registerPluginHandlers() {
+  ipcMain.handle('plugin:getState', () => imagePluginManager.getState());
+  ipcMain.handle('plugin:setDownloadDir', (_event, dirPath) => imagePluginManager.setDownloadDir(dirPath));
+  ipcMain.handle('plugin:pickDownloadDir', async (_event, defaultPath) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: '选择图片下载保存目录',
+      defaultPath: defaultPath || imagePluginManager.downloadDir,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return '';
+    return imagePluginManager.setDownloadDir(result.filePaths[0]);
+  });
+  ipcMain.handle('plugin:openDownloadDir', async (_event, dirPath) => {
+    const target = String(dirPath || imagePluginManager.downloadDir).trim();
+    await fs.mkdir(target, { recursive: true });
+    const openError = await shell.openPath(target);
+    if (openError) throw new Error(`打开下载目录失败：${openError}`);
+    return { path: target };
+  });
+  ipcMain.handle('plugin:openPluginsDir', async () => {
+    await fs.mkdir(imagePluginManager.pluginsDir, { recursive: true });
+    const openError = await shell.openPath(imagePluginManager.pluginsDir);
+    if (openError) throw new Error(`打开插件目录失败：${openError}`);
+    return { path: imagePluginManager.pluginsDir };
+  });
+  ipcMain.handle('plugin:savePlugin', async (_event, input) => {
+    const saved = await imagePluginManager.savePlugin(input);
+    await syncAllActiveImageBridges();
+    await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return saved;
+  });
+  ipcMain.handle('plugin:setInstalled', async (_event, pluginId, installed) => {
+    const updated = await imagePluginManager.setPluginInstalled(pluginId, installed);
+    await syncAllActiveImageBridges();
+    await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return updated;
+  });
+  ipcMain.handle('plugin:deletePlugin', async (_event, pluginId) => {
+    const removed = await imagePluginManager.deletePlugin(pluginId);
+    await syncAllActiveImageBridges();
+    await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return removed;
+  });
+  ipcMain.handle('plugin:importPlugin', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: '导入插件包 (.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'GPT Set Plugin JSON', extensions: ['json'] }],
+    });
+    if (canceled || !filePaths[0]) return null;
+    const imported = await imagePluginManager.importPluginFromFile(filePaths[0]);
+    await syncAllActiveImageBridges();
+    return imported;
+  });
+  ipcMain.handle('plugin:exportPlugin', async (_event, pluginId) => {
+    await imagePluginManager.reloadPlugins();
+    const plugin = imagePluginManager.plugins.find((p) => p.id === pluginId);
+    if (!plugin) throw new Error('插件不存在。');
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: '导出插件配置',
+      defaultPath: `${plugin.id}.plugin.json`,
+      filters: [{ name: 'GPT Set Plugin JSON', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return false;
+    await fs.writeFile(filePath, JSON.stringify(plugin, null, 2), 'utf8');
+    return true;
+  });
+  ipcMain.handle('plugin:openFile', async (_event, filePath) => {
+    const target = String(filePath || '').trim();
+    if (!target) throw new Error('文件路径无效。');
+    const openError = await shell.openPath(target);
+    if (openError) throw new Error(`打开文件失败：${openError}`);
+    return true;
+  });
+  ipcMain.handle('plugin:showFileInFolder', (_event, filePath) => {
+    const target = String(filePath || '').trim();
+    if (!target) throw new Error('文件路径无效。');
+    shell.showItemInFolder(target);
+    return true;
+  });
+  ipcMain.handle('plugin:runImageBatch', async (_event, payload) => {
+    const res = await imagePluginManager.runBatch(payload || {});
+    const copied = (res?.results || []).map((r) => r?.copiedText).filter(Boolean).pop();
+    if (copied) clipboard.writeText(String(copied));
+    return res;
+  });
+  ipcMain.handle('plugin:extractToken', (_event, environmentId, options) => imagePluginManager.extractSingleToken(environmentId, options || {}));
+  ipcMain.handle('plugin:openDevTools', async (_event, environmentIds) => {
+    const ids = Array.isArray(environmentIds) ? environmentIds : [];
+    if (!ids.length) throw new Error('请先至少勾选一个目标环境窗口。');
+    let openedCount = 0;
+    for (const id of ids) {
+      findEnvironment(id);
+      let wins = [...(environmentWindows.get(id) || [])].filter((w) => !w.isDestroyed());
+      if (!wins.length) {
+        await openEnvironment(id);
+        wins = [...(environmentWindows.get(id) || [])].filter((w) => !w.isDestroyed());
+      }
+      const win = wins[0];
+      if (win && !win.isDestroyed()) {
+        regionAlignManager?.prepareForDevTools(win.webContents);
+        win.webContents.openDevTools({ mode: 'detach', activate: true });
+        openedCount += 1;
+      }
+    }
+    return { openedCount };
+  });
+  ipcMain.handle('plugin:saveConsoleLog', async (_event, textContent) => {
+    const targetDir = imagePluginManager.downloadDir;
+    await fs.mkdir(targetDir, { recursive: true });
+    const fileName = `console-log-${Date.now()}.txt`;
+    const filePath = path.join(targetDir, fileName);
+    await fs.writeFile(filePath, String(textContent || ''), 'utf8');
+    return { filePath, fileName };
+  });
+}
+
+function registerKeepChatGptHandlers() {
+  ipcMain.handle('keep:getState', () => keepChatGptManager.getState());
+  ipcMain.handle('keep:updateConfig', (_event, patch) => keepChatGptManager.updateConfig(patch || {}));
+  ipcMain.handle('keep:resetRules', () => keepChatGptManager.resetDefaultRules());
+  ipcMain.handle('keep:applyToEnvironments', (_event, payload) => keepChatGptManager.applyToEnvironments(payload || {}));
+}
+
+function registerRegionAlignHandlers() {
+  ipcMain.handle('region:getConfig', () => regionAlignManager.getConfig());
+  ipcMain.handle('region:updateConfig', async (_event, patch) => {
+    const cfg = await regionAlignManager.updateConfig(patch || {});
+    await regionAlignManager.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return cfg;
+  });
+  ipcMain.handle('region:resetConfig', async () => {
+    const cfg = await regionAlignManager.resetDefaults();
+    await regionAlignManager.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return cfg;
+  });
+}
+
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
@@ -684,6 +866,51 @@ if (!hasSingleInstanceLock) {
   mcpManager = new McpManager({ app, projectRoot: PROJECT_ROOT });
   await mcpManager.load();
   await loadEnvironments();
+  imagePluginManager = new ImagePluginManager({
+    app,
+    session,
+    getEnvironments: () => environments,
+    getEnvironmentWindows: () => environmentWindows,
+    openEnvironment,
+    getMainWindow: () => mainWindow,
+    getMcpManager: () => mcpManager,
+    getRegionAlignManager: () => regionAlignManager,
+    syncEnvironmentBridge: async (environmentId, { enabled } = {}) => {
+      const environment = findEnvironment(environmentId);
+      if (typeof enabled === 'boolean') {
+        environment.imageBridgeEnabled = enabled;
+        environment.updatedAt = new Date().toISOString();
+        await persistEnvironments();
+      }
+      activeEnvironmentSessions.add(environment.id);
+      await applyImageBridgeExtension(environment, { force: true });
+      let instance = null;
+      try { instance = mcpManager.find(environment.mcpInstanceId || defaultMcpInstanceId()); } catch { instance = mcpManager.defaultInstance(); }
+      return {
+        bridgeEnabled: effectiveImageBridgeEnabled(environment),
+        mcpInstance: instance ? mcpManager.view(instance) : null,
+      };
+    },
+  });
+  await imagePluginManager.load();
+  regionAlignManager = new RegionAlignManager({
+    app,
+    session,
+    getEnvironments: () => environments,
+    getEnvironmentWindows: () => environmentWindows,
+    persistEnvironments,
+    isPluginInstalled: () => imagePluginManager.isRegionAlignInstalled(),
+    normalizeProxy,
+    getUserAgent: chromiumUserAgent,
+  });
+  await regionAlignManager.load();
+  keepChatGptManager = new KeepChatGptManager({
+    app,
+    getEnvironments: () => environments,
+    getEnvironmentWindows: () => environmentWindows,
+    openEnvironment,
+  });
+  await keepChatGptManager.load();
   if (!environmentsConfigError) {
     const fallbackMcpId = defaultMcpInstanceId();
     const migrated = environments.some((environment) => environment.mcpInstanceId === undefined);
@@ -696,11 +923,48 @@ if (!hasSingleInstanceLock) {
   }
   registerMcpHandlers();
   registerEnvironmentHandlers();
+  registerPluginHandlers();
+  registerKeepChatGptHandlers();
+  registerRegionAlignHandlers();
   createMainWindow();
   if (environmentsConfigError) dialog.showErrorBox('环境配置损坏', environmentsConfigError.message);
   for (const instance of mcpManager.instances.filter((item) => item.autoStart)) {
     mcpManager.start(instance.id).catch((error) => console.error(`自动启动 MCP「${instance.name}」失败:`, error));
   }
+
+  if (process.env.GPT_SET_DEV_TASK_POLL === '1') {
+    let externalTaskBusy = false;
+    const pollExternalConsoleTask = async () => {
+      if (externalTaskBusy) return;
+      const taskFile = path.join(app.getPath('userData'), 'pending-console-task.json');
+      const resultFile = path.join(app.getPath('userData'), 'pending-console-result.json');
+      let rawTask = '';
+      try {
+        rawTask = await fs.readFile(taskFile, 'utf8');
+      } catch {
+        return;
+      }
+      externalTaskBusy = true;
+      await fs.rm(taskFile, { force: true }).catch(() => {});
+      try {
+        const task = JSON.parse(stripBom(rawTask));
+        const res = await imagePluginManager.runBatch(task);
+        const copied = (res?.results || []).map((r) => r?.copiedText).filter(Boolean).pop();
+        if (copied) clipboard.writeText(String(copied));
+        await fs.writeFile(resultFile, JSON.stringify({ ok: true, completedAt: new Date().toISOString(), ...res }, null, 2), 'utf8');
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('plugin:externalConsoleResult', { code: task.prompt || '', results: res.results || [] });
+        }
+      } catch (error) {
+        await fs.writeFile(resultFile, JSON.stringify({ ok: false, error: error.message, completedAt: new Date().toISOString() }, null, 2), 'utf8').catch(() => {});
+      } finally {
+        externalTaskBusy = false;
+      }
+    };
+    setTimeout(pollExternalConsoleTask, 1200);
+    setInterval(pollExternalConsoleTask, 1500).unref();
+  }
+
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
   }).catch((error) => {
     console.error('GPT Set 启动失败:', error);

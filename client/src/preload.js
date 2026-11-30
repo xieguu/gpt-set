@@ -31,4 +31,41 @@ contextBridge.exposeInMainWorld('gptSet', {
   exportConfig: () => ipcRenderer.invoke('environments:export'),
   importSessions: () => ipcRenderer.invoke('environments:importSessions'),
   exportSessions: () => ipcRenderer.invoke('environments:exportSessions'),
+
+  // 可扩展插件市场与多窗口工作台
+  getPluginState: () => ipcRenderer.invoke('plugin:getState'),
+  pickPluginDownloadDir: (defaultPath) => ipcRenderer.invoke('plugin:pickDownloadDir', defaultPath),
+  setPluginDownloadDir: (dirPath) => ipcRenderer.invoke('plugin:setDownloadDir', dirPath),
+  openPluginDownloadDir: (dirPath) => ipcRenderer.invoke('plugin:openDownloadDir', dirPath),
+  openPluginsDir: () => ipcRenderer.invoke('plugin:openPluginsDir'),
+  savePlugin: (input) => ipcRenderer.invoke('plugin:savePlugin', input),
+  setPluginInstalled: (pluginId, installed) => ipcRenderer.invoke('plugin:setInstalled', pluginId, installed),
+  deletePlugin: (pluginId) => ipcRenderer.invoke('plugin:deletePlugin', pluginId),
+  importPlugin: () => ipcRenderer.invoke('plugin:importPlugin'),
+  exportPlugin: (pluginId) => ipcRenderer.invoke('plugin:exportPlugin', pluginId),
+  openPluginFile: (filePath) => ipcRenderer.invoke('plugin:openFile', filePath),
+  showPluginFileInFolder: (filePath) => ipcRenderer.invoke('plugin:showFileInFolder', filePath),
+  runPluginImageBatch: (payload) => ipcRenderer.invoke('plugin:runImageBatch', payload),
+  extractEnvironmentToken: (environmentId, options) => ipcRenderer.invoke('plugin:extractToken', environmentId, options),
+  openPluginDevTools: (environmentIds) => ipcRenderer.invoke('plugin:openDevTools', environmentIds),
+  saveConsoleLog: (textContent) => ipcRenderer.invoke('plugin:saveConsoleLog', textContent),
+  onPluginImageProgress: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('plugin:imageProgress', listener);
+    return () => ipcRenderer.removeListener('plugin:imageProgress', listener);
+  },
+  onExternalConsoleResult: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('plugin:externalConsoleResult', listener);
+    return () => ipcRenderer.removeListener('plugin:externalConsoleResult', listener);
+  },
+  // KeepChatGPT 独立增强功能中心
+  getKeepState: () => ipcRenderer.invoke('keep:getState'),
+  updateKeepConfig: (patch) => ipcRenderer.invoke('keep:updateConfig', patch),
+  resetKeepRules: () => ipcRenderer.invoke('keep:resetRules'),
+  applyKeepToEnvironments: (payload) => ipcRenderer.invoke('keep:applyToEnvironments', payload),
+  // 可配置 IP 自动时区对齐插件
+  getRegionAlignConfig: () => ipcRenderer.invoke('region:getConfig'),
+  updateRegionAlignConfig: (patch) => ipcRenderer.invoke('region:updateConfig', patch),
+  resetRegionAlignConfig: () => ipcRenderer.invoke('region:resetConfig'),
 });
