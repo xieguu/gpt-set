@@ -1,6 +1,6 @@
 {
   "name": "gpt-set-client",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Isolated multi-account GPT browser client",
   "author": "xieguu",
@@ -12,7 +12,8 @@
     "test": "node --test test/*.test.js",
     "test:integration": "node --test test/integration/*.test.js",
     "prepare:mcp": "npm ci --omit=dev --prefix ../local-mcp-server",
-    "dist:win": "npm run prepare:mcp && electron-builder --win portable --x64 && node scripts/copy-image-extension.js"
+    "dist:zip": "electron-builder --win zip --x64 && node scripts/copy-image-extension.js",
+    "dist:win": "npm run prepare:mcp && electron-builder --win zip --x64 && node scripts/copy-image-extension.js"
   },
   "devDependencies": {
     "electron": "^37.2.6",
@@ -23,7 +24,7 @@
     "productName": "GPT Set",
     "asar": true,
     "electronDist": "node_modules/electron/dist",
-    "artifactName": "GPT-Set-${version}-portable.${ext}",
+    "artifactName": "GPT-Set-${version}-win-${arch}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -58,7 +59,7 @@
     "win": {
       "target": [
         {
-          "target": "portable",
+          "target": "zip",
           "arch": [
             "x64"
           ]

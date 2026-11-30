@@ -28,15 +28,15 @@
 - [x] **KeepChatGPT 独立功能中心**：将自动保活、敏感数据正则脱敏、取消审计、拦截遥测追踪、宽屏阅读、双侧头像气泡、自动续写等能力整合为原生可视化控制页，支持实时热同步与无痕卸载。
 - [x] **登录态安全迁移**：支持批量导入、导出环境 Cookie；文件格式严格校验，失败时自动清理并回滚新建环境。
 - [x] **本地 MCP 多实例与安全文件沙箱**：每个实例独立管理工作目录、端口、Bearer Token、进程和 Cloudflare Quick Tunnel；严格拦截越界路径与符号链接。
-- [x] **可靠存储与便携发布**：配置采用原子写入、BOM 兼容与 `.bak` 损坏自动恢复；可打包为无需安装 Node.js 的 Windows x64 单文件便携版 EXE。
+- [x] **可靠存储与免安装发布**：配置采用原子写入、BOM 兼容与 `.bak` 损坏自动恢复；发布为无需安装 Node.js 的 Windows x64 免安装 ZIP 压缩包，解压即用、秒级启动。
 
 ## 快速开始 🚀
 
-### 使用 Windows 便携版
+### 使用 Windows 免安装 ZIP 版
 
-从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-portable.exe`，放到一个长期保留的普通目录（例如 `D:\Apps\GPT-Set`）并双击运行。
+从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-win-x64.zip`，解压到一个长期保留的普通目录（例如 `D:\Apps\GPT-Set`），双击运行目录内的 `GPT Set.exe`。
 
-无需安装 Node.js 或 npm。升级时先完全退出 GPT Set，再用新 EXE 替换旧版。
+无需安装 Node.js 或 npm，相比单文件自解压壳启动更快。升级时先完全退出 GPT Set，再用新版解压文件覆盖旧目录。
 
 > 便携版仅指程序无需安装。会话与配置仍保存在 `%APPDATA%\gpt-set-client`；备份时请在程序退出后复制该目录。
 
@@ -123,10 +123,10 @@ npm test
 npm run dist:win
 ```
 
-产物位于 `client\dist\GPT-Set-0.1.0-portable.exe`。发布前可生成校验值：
+产物位于 `client\dist\GPT-Set-0.3.0-win-x64.zip`。发布前可生成校验值：
 
 ```powershell
-Get-FileHash .\client\dist\GPT-Set-0.1.0-portable.exe -Algorithm SHA256
+Get-FileHash .\client\dist\GPT-Set-0.3.0-win-x64.zip -Algorithm SHA256
 ```
 
 ## 项目结构 📁
