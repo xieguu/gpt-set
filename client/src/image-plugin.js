@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
+const { PluginStoreManager } = require('./plugin-store');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -469,6 +470,8 @@ function normalizePluginDefinition(input, existing = {}) {
     defaultPrompt: String(input.defaultPrompt ?? existing.defaultPrompt ?? '').slice(0, 20000),
     customScript: String(input.customScript ?? existing.customScript ?? '').slice(0, 50000),
     autoEnhance: input.autoEnhance !== undefined ? Boolean(input.autoEnhance) : Boolean(existing.autoEnhance),
+    fromStore: input.fromStore !== undefined ? Boolean(input.fromStore) : Boolean(existing.fromStore),
+    storeName: String(input.storeName || existing.storeName || '').trim().slice(0, 60),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -476,6 +479,8 @@ function normalizePluginDefinition(input, existing = {}) {
 class ImagePluginManager {
   constructor({
     app,
+    projectRoot,
+    storeFetch,
     session: electronSession,
     getEnvironments,
     getEnvironmentWindows,
@@ -486,6 +491,7 @@ class ImagePluginManager {
     syncEnvironmentBridge,
   }) {
     this.app = app;
+    this.projectRoot = projectRoot || path.resolve(__dirname, '..', '..');
     this.session = electronSession || null;
     this.getEnvironments = getEnvironments;
     this.getEnvironmentWindows = getEnvironmentWindows;
@@ -497,6 +503,12 @@ class ImagePluginManager {
     this.configFile = path.join(app.getPath('userData'), 'plugin-config.json');
     this.pluginsDir = path.join(app.getPath('userData'), 'plugins');
     this.downloadDir = path.join(app.getPath('downloads'), 'GPT-Set-Images');
+    this.storeManager = new PluginStoreManager({
+      app,
+      projectRoot: this.projectRoot,
+      normalizePluginDefinition,
+      fetchImpl: storeFetch,
+    });
     this.plugins = [];
     this.builtinState = {};
     this.history = [];
@@ -527,6 +539,7 @@ class ImagePluginManager {
       // Use defaults
     }
     await fs.mkdir(this.downloadDir, { recursive: true }).catch(() => {});
+    await this.storeManager.load();
     await this.reloadPlugins();
   }
 
@@ -535,6 +548,10 @@ class ImagePluginManager {
       const override = this.builtinState[item.id] || {};
       return {
         ...item,
+        localInstalled: true,
+        fromStore: false,
+        remoteAvailable: false,
+        hasUpdate: false,
         installed: override.installed !== undefined ? Boolean(override.installed) : item.installed,
         defaultPrompt: override.defaultPrompt !== undefined ? override.defaultPrompt : item.defaultPrompt,
         autoEnhance: override.autoEnhance !== undefined ? Boolean(override.autoEnhance) : item.autoEnhance,
@@ -561,7 +578,7 @@ class ImagePluginManager {
       // Ignore directory read error
     }
 
-    this.plugins = [...builtins, ...customPlugins];
+    this.plugins = this.storeManager.mergeWithLocalPlugins(builtins, customPlugins);
     return this.plugins;
   }
 
@@ -609,6 +626,9 @@ class ImagePluginManager {
     await this.reloadPlugins();
     const plugin = this.plugins.find((p) => p.id === pluginId);
     if (!plugin) throw new Error('插件不存在。');
+    if (installed && !plugin.builtin && plugin.localInstalled === false && plugin.remoteAvailable) {
+      return this.installFromStore(pluginId);
+    }
     if (plugin.builtin) {
       this.builtinState[plugin.id] = {
         ...this.builtinState[plugin.id],
@@ -622,6 +642,42 @@ class ImagePluginManager {
     }
     await this.reloadPlugins();
     return this.plugins.find((p) => p.id === pluginId);
+  }
+
+  async installFromStore(pluginId) {
+    const pkg = await this.storeManager.fetchPluginPackage(pluginId);
+    await fs.mkdir(this.pluginsDir, { recursive: true });
+    const filePath = path.join(this.pluginsDir, `${safeFileName(pkg.id, 'custom').replace(/\.png$/i, '')}.plugin.json`);
+    await fs.writeFile(filePath, JSON.stringify(pkg, null, 2), 'utf8');
+    await this.reloadPlugins();
+    return this.plugins.find((p) => p.id === pkg.id) || pkg;
+  }
+
+  async installFromUrl(directUrl) {
+    const pkg = await this.storeManager.fetchPluginFromDirectUrl(directUrl);
+    await fs.mkdir(this.pluginsDir, { recursive: true });
+    const filePath = path.join(this.pluginsDir, `${safeFileName(pkg.id, 'custom').replace(/\.png$/i, '')}.plugin.json`);
+    await fs.writeFile(filePath, JSON.stringify(pkg, null, 2), 'utf8');
+    await this.reloadPlugins();
+    return this.plugins.find((p) => p.id === pkg.id) || pkg;
+  }
+
+  async refreshStore() {
+    const store = await this.storeManager.refreshCatalog();
+    await this.reloadPlugins();
+    return { store, state: await this.getState() };
+  }
+
+  async updateStoreSources(rawSources) {
+    const store = await this.storeManager.updateStoreSources(rawSources);
+    await this.reloadPlugins();
+    return { store, state: await this.getState() };
+  }
+
+  async resetStoreSources() {
+    const store = await this.storeManager.resetStoreSources();
+    await this.reloadPlugins();
+    return { store, state: await this.getState() };
   }
 
   async deletePlugin(pluginId) {
@@ -669,6 +725,7 @@ class ImagePluginManager {
       downloadDir: this.downloadDir,
       pluginsDir: this.pluginsDir,
       plugins: this.plugins,
+      store: this.storeManager.getStoreConfig(),
       openEnvironmentIds: this.openEnvironmentIds(),
       history: this.history.slice(0, 24),
     };

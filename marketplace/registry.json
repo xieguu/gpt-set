@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 2,
+  "storeName": "GPT Set 官方插件源",
+  "storeUrl": "https://github.com/xieguu/gpt-set/tree/main/marketplace",
+  "updatedAt": "2026-12-02T00:00:00.000Z",
+  "plugins": [
+    {
+      "id": "biz-promo-checkout",
+      "name": "Business 首月免费结账链接 (支持 Link 支付)",
+      "icon": "🎁",
+      "version": "1.1.0",
+      "author": "GPT Set 官方源",
+      "category": "订阅工具",
+      "type": "js-console",
+      "description": "创建 ChatGPT Business 首月免费未支付结账链接（默认开启 Stripe Link 付款方式与英区/欧区 Link 账单地区，若账号已锁区则自动回退）。",
+      "downloadUrl": "./plugins/biz-promo-checkout.plugin.json"
+    },
+    {
+      "id": "account-plan-checker",
+      "name": "账号套餐与首月免费资格无损检测",
+      "icon": "📊",
+      "version": "1.0.0",
+      "author": "GPT Set 官方源",
+      "category": "账号工具",
+      "type": "js-console",
+      "description": "不创建结账单、不消耗优惠资格，一键查询已选环境账号的邮箱、注册国家、当前订阅套餐 (Free/Plus/Team/Pro) 以及是否符合首月免费活动。",
+      "downloadUrl": "./plugins/account-plan-checker.plugin.json"
+    },
+    {
+      "id": "conversation-markdown-exporter",
+      "name": "当前对话一键导出 Markdown",
+      "icon": "📄",
+      "version": "1.0.0",
+      "author": "GPT Set 官方源",
+      "category": "效率工具",
+      "type": "js-console",
+      "description": "提取当前打开的 ChatGPT 会话全部问答轮次，整理为标准 Markdown 文本并自动复制到系统剪贴板。",
+      "downloadUrl": "./plugins/conversation-markdown-exporter.plugin.json"
+    },
+    {
+      "id": "browser-env-fingerprint-check",
+      "name": "浏览器时区与环境防关联自检",
+      "icon": "🕵️",
+      "version": "1.0.0",
+      "author": "GPT Set 官方源",
+      "category": "网络与风控",
+      "type": "js-console",
+      "description": "在目标窗口内部读取网页可见的时区、语言列表、UTC 偏移量与出口国家，验证代理环境一致性。",
+      "downloadUrl": "./plugins/browser-env-fingerprint-check.plugin.json"
+    }
+  ]
+}

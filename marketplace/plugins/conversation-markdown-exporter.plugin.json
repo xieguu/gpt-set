@@ -1,0 +1,15 @@
+{
+  "id": "conversation-markdown-exporter",
+  "name": "当前对话一键导出 Markdown",
+  "icon": "📄",
+  "version": "1.0.0",
+  "author": "GPT Set 官方源",
+  "category": "效率工具",
+  "type": "js-console",
+  "builtin": false,
+  "installed": true,
+  "description": "提取当前打开的 ChatGPT 会话全部问答轮次，整理为标准 Markdown 文本并自动复制到系统剪贴板。",
+  "defaultPrompt": "",
+  "customScript": ";(() => {\n  const nodes = Array.from(document.querySelectorAll('main div[data-chatgpt-search-unit-key], [data-message-author-role]'));\n  if (!nodes.length) throw new Error('当前页面未检测到对话消息，请先打开一个聊天会话');\n  const title = (document.title || 'ChatGPT 对话导出').trim();\n  const blocks = ['# ' + title, ''];\n  nodes.forEach((node) => {\n    const key = node.getAttribute('data-chatgpt-search-unit-key') || '';\n    const role = key.endsWith(':user') || node.getAttribute('data-message-author-role') === 'user' ? '👤 用户' : '🤖 ChatGPT';\n    const bodyEl = node.querySelector('[data-markdown-text-style=\"assistant-message\"], [data-user-message-bubble=\"true\"], .whitespace-pre-wrap') || node;\n    const text = (bodyEl.innerText || '').replace(/^ChatGPT\\s*说[:：]\\s*/i, '').trim();\n    if (text) {\n      blocks.push('## ' + role + '\\n\\n' + text + '\\n');\n    }\n  });\n  const md = blocks.join('\\n');\n  copy(md);\n  console.log('已复制 Markdown 到剪贴板，共 ' + md.length + ' 字符');\n  return { title, turns: blocks.length - 2, characters: md.length, copied: true };\n})();",
+  "autoEnhance": false
+}

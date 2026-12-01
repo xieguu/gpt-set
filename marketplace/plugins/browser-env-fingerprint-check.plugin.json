@@ -1,0 +1,15 @@
+{
+  "id": "browser-env-fingerprint-check",
+  "name": "浏览器时区与环境防关联自检",
+  "icon": "🕵️",
+  "version": "1.0.0",
+  "author": "GPT Set 官方源",
+  "category": "网络与风控",
+  "type": "js-console",
+  "builtin": false,
+  "installed": true,
+  "description": "在目标窗口内部读取网页可见的时区、语言列表、UTC 偏移量、WebRTC 与 User-Agent，验证代理环境一致性。",
+  "defaultPrompt": "",
+  "customScript": ";(async () => {\n  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;\n  const offsetMin = new Date().getTimezoneOffset();\n  const sign = offsetMin <= 0 ? '+' : '-';\n  const abs = Math.abs(offsetMin);\n  const utcOffset = 'UTC' + sign + String(Math.floor(abs / 60)).padStart(2, '0') + ':' + String(abs % 60).padStart(2, '0');\n  let trace = {};\n  try {\n    const raw = await (await fetch('/cdn-cgi/trace', { cache: 'no-store' })).text();\n    raw.split(/\\r?\\n/).forEach(line => {\n      const idx = line.indexOf('=');\n      if (idx > 0) trace[line.slice(0, idx)] = line.slice(idx + 1);\n    });\n  } catch {}\n  const report = {\n    exitIp: trace.ip || '未知',\n    exitCountry: trace.loc || '未知',\n    browserTimeZone: tz,\n    utcOffset,\n    language: navigator.language,\n    languages: (navigator.languages || []).join(', '),\n    screen: screen.width + 'x' + screen.height,\n    webdriver: Boolean(navigator.webdriver)\n  };\n  console.table([report]);\n  return report;\n})();",
+  "autoEnhance": false
+}

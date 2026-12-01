@@ -757,6 +757,21 @@ function registerPluginHandlers() {
     await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
     return removed;
   });
+  ipcMain.handle('plugin:refreshStore', () => imagePluginManager.refreshStore());
+  ipcMain.handle('plugin:installFromStore', async (_event, pluginId) => {
+    const installed = await imagePluginManager.installFromStore(pluginId);
+    await syncAllActiveImageBridges();
+    await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return installed;
+  });
+  ipcMain.handle('plugin:installFromUrl', async (_event, directUrl) => {
+    const installed = await imagePluginManager.installFromUrl(directUrl);
+    await syncAllActiveImageBridges();
+    await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
+    return installed;
+  });
+  ipcMain.handle('plugin:updateStoreSources', (_event, rawSources) => imagePluginManager.updateStoreSources(rawSources));
+  ipcMain.handle('plugin:resetStoreSources', () => imagePluginManager.resetStoreSources());
   ipcMain.handle('plugin:importPlugin', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       title: '导入插件包 (.json)',
@@ -868,6 +883,7 @@ if (!hasSingleInstanceLock) {
   await loadEnvironments();
   imagePluginManager = new ImagePluginManager({
     app,
+    projectRoot: PROJECT_ROOT,
     session,
     getEnvironments: () => environments,
     getEnvironmentWindows: () => environmentWindows,

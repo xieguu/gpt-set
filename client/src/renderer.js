@@ -17,6 +17,7 @@ const pluginResultSummary = document.querySelector('#plugin-result-summary');
 const pluginDialog = document.querySelector('#plugin-dialog');
 const pluginForm = document.querySelector('#plugin-form');
 const pluginDocsDialog = document.querySelector('#plugin-docs-dialog');
+const pluginSourcesDialog = document.querySelector('#plugin-sources-dialog');
 const archivedCountNode = document.querySelector('#archived-count');
 const archivedDrawerBody = document.querySelector('#archived-drawer-body');
 const keepPage = document.querySelector('#keep-page');
@@ -53,6 +54,7 @@ let pluginGalleryItems = [];
 const pluginLiveProgress = new Map();
 let pluginRunning = false;
 let regionAlignConfig = null;
+let pluginStoreInfo = null;
 
 // JS 控制台运行器状态（仿网页端 DevTools Console）
 const consoleOutputStream = document.querySelector('#console-output-stream');
@@ -324,16 +326,22 @@ function syncNumberInputFromSelection() {
 function renderPluginCatalog() {
   if (!pluginCatalogList) return;
   const installedCount = plugins.filter((p) => p.installed).length;
+  const updateCount = plugins.filter((p) => p.installed && p.hasUpdate).length;
   if (pluginMarketSummary) {
-    pluginMarketSummary.textContent = `已安装 ${installedCount} / 共 ${plugins.length} 个插件 · 支持自建与导入`;
+    const storeSuffix = updateCount > 0
+      ? ` · ⬆ ${updateCount} 个可更新`
+      : pluginStoreInfo?.remoteCount
+        ? ` · ☁️ 在线源收录 ${pluginStoreInfo.remoteCount} 个`
+        : ' · 支持在线商店与自建导入';
+    pluginMarketSummary.textContent = `已装 ${installedCount} / 共 ${plugins.length} 个插件${storeSuffix}`;
   }
 
   document.querySelectorAll('.plugin-filter-btn').forEach((btn) => {
     const f = btn.dataset.pluginFilter;
     btn.classList.toggle('active', f === pluginMarketFilter);
     if (f === 'all') btn.textContent = `全部 (${plugins.length})`;
-    else if (f === 'installed') btn.textContent = `已安装 (${installedCount})`;
-    else if (f === 'market') btn.textContent = `未安装 (${plugins.length - installedCount})`;
+    else if (f === 'installed') btn.textContent = `已安装 (${installedCount}${updateCount ? ` · ⬆${updateCount}` : ''})`;
+    else if (f === 'market') btn.textContent = `☁️ 商店/未装 (${plugins.length - installedCount})`;
   });
 
   const q = pluginSearchQuery.trim().toLocaleLowerCase();
@@ -341,36 +349,59 @@ function renderPluginCatalog() {
     if (pluginMarketFilter === 'installed' && !plugin.installed) return false;
     if (pluginMarketFilter === 'market' && plugin.installed) return false;
     if (!q) return true;
-    return [plugin.name, plugin.category, plugin.description, plugin.author]
+    return [plugin.name, plugin.category, plugin.description, plugin.author, plugin.storeName]
       .some((v) => String(v || '').toLocaleLowerCase().includes(q));
   });
 
   if (!filtered.length) {
-    pluginCatalogList.innerHTML = '<div class="plugin-gallery-empty">没有匹配的插件，可点击右上角「+ 新增插件」或「📥 导入插件」添加。</div>';
+    pluginCatalogList.innerHTML = '<div class="plugin-gallery-empty">没有匹配的插件，可点击顶部「🔄 刷新商店」同步在线插件源，或「🔗 插件源」添加第三方商店。</div>';
     return;
   }
 
   const currentPlugin = getActivePlugin();
   pluginCatalogList.innerHTML = filtered.map((plugin) => {
     const isSelected = currentPlugin?.id === plugin.id;
+    const isCloudUninstalled = !plugin.installed && plugin.remoteAvailable && plugin.localInstalled === false;
+    const originLabel = plugin.builtin
+      ? '官方内置'
+      : plugin.fromStore
+        ? `☁️ ${plugin.storeName || '在线商店'}`
+        : '本地自建';
+
+    const statusBadgeClass = plugin.hasUpdate
+      ? 'plugin-badge update-avail'
+      : plugin.installed
+        ? 'plugin-badge'
+        : isCloudUninstalled
+          ? 'plugin-badge store-cloud'
+          : 'plugin-badge uninstalled';
+
+    const statusBadgeText = plugin.hasUpdate
+      ? `⬆ 可更新 v${escapeHtml(plugin.remoteVersion)} (当前 v${escapeHtml(plugin.version)})`
+      : plugin.installed
+        ? `已安装 · v${escapeHtml(plugin.version)}`
+        : isCloudUninstalled
+          ? `☁️ 云端可下载 · v${escapeHtml(plugin.version)}`
+          : `未启用 · v${escapeHtml(plugin.version)}`;
+
     return `
       <article class="plugin-card${isSelected ? ' active' : ''}" data-select-plugin="${escapeHtml(plugin.id)}">
         <div class="plugin-card-top">
-          <span class="plugin-badge${plugin.installed ? '' : ' uninstalled'}">
-            ${plugin.installed ? '已安装' : '未安装'} · v${escapeHtml(plugin.version)}
-          </span>
-          <span class="plugin-tag">${escapeHtml(plugin.category)} · ${plugin.builtin ? '官方' : '自定义'}</span>
+          <span class="${statusBadgeClass}">${statusBadgeText}</span>
+          <span class="plugin-tag${plugin.fromStore ? ' store-origin' : ''}">${escapeHtml(plugin.category)} · ${escapeHtml(originLabel)}</span>
         </div>
         <h3>${escapeHtml(plugin.icon || '🧩')} ${escapeHtml(plugin.name)}</h3>
         <p>${escapeHtml(plugin.description)}</p>
         <div class="plugin-card-actions">
           ${plugin.installed
-            ? `<button type="button" class="primary small" data-plugin-action="open" data-id="${escapeHtml(plugin.id)}">${isSelected ? '当前工作台' : '打开工作台'}</button>
+            ? `${plugin.hasUpdate ? `<button type="button" class="primary small" data-plugin-action="update-store" data-id="${escapeHtml(plugin.id)}">⬆ 更新 v${escapeHtml(plugin.remoteVersion)}</button>` : `<button type="button" class="primary small" data-plugin-action="open" data-id="${escapeHtml(plugin.id)}">${isSelected ? '当前工作台' : '打开工作台'}</button>`}
                <button type="button" class="secondary small" data-plugin-action="edit" data-id="${escapeHtml(plugin.id)}">编辑</button>
                <button type="button" class="secondary small" data-plugin-action="export" data-id="${escapeHtml(plugin.id)}">导出</button>
-               <button type="button" class="secondary small danger" data-plugin-action="uninstall" data-id="${escapeHtml(plugin.id)}">${plugin.builtin ? '停用' : '删除'}</button>`
-            : `<button type="button" class="primary small" data-plugin-action="install" data-id="${escapeHtml(plugin.id)}">＋ 安装启用</button>
-               <button type="button" class="secondary small" data-plugin-action="export" data-id="${escapeHtml(plugin.id)}">导出</button>`
+               <button type="button" class="secondary small danger" data-plugin-action="uninstall" data-id="${escapeHtml(plugin.id)}">${plugin.builtin ? '停用' : '卸载'}</button>`
+            : isCloudUninstalled
+              ? `<button type="button" class="primary small" data-plugin-action="install-store" data-id="${escapeHtml(plugin.id)}">⬇ 下载安装</button>`
+              : `<button type="button" class="primary small" data-plugin-action="install" data-id="${escapeHtml(plugin.id)}">＋ 安装启用</button>
+                 <button type="button" class="secondary small" data-plugin-action="export" data-id="${escapeHtml(plugin.id)}">导出</button>`
           }
         </div>
       </article>
@@ -724,6 +755,10 @@ async function refreshPluginState({ quiet = false, syncPrompt = false } = {}) {
     }
     if (Array.isArray(state?.plugins)) {
       plugins = state.plugins;
+    }
+    if (state?.store) {
+      pluginStoreInfo = state.store;
+      renderStoreSourcesStatus();
     }
     openEnvironmentIds = new Set(Array.isArray(state?.openEnvironmentIds) ? state.openEnvironmentIds : []);
     if (Array.isArray(state?.history) && state.history.length && pluginGalleryItems.length === 0) {
@@ -1234,6 +1269,113 @@ document.querySelector('#open-plugin-docs-btn')?.addEventListener('click', () =>
 document.querySelector('#open-docs-from-create')?.addEventListener('click', () => pluginDocsDialog?.showModal());
 document.querySelector('#close-plugin-docs')?.addEventListener('click', () => pluginDocsDialog?.close());
 
+function renderStoreSourcesStatus() {
+  const lastSyncEl = document.querySelector('#store-last-sync-text');
+  const listEl = document.querySelector('#store-source-status-list');
+  const textareaEl = document.querySelector('#store-sources-textarea');
+  if (!pluginStoreInfo) return;
+
+  if (textareaEl && !textareaEl.matches(':focus')) {
+    textareaEl.value = (pluginStoreInfo.storeSources || []).join('\n');
+  }
+  if (lastSyncEl) {
+    lastSyncEl.textContent = pluginStoreInfo.lastSyncedAt
+      ? `上次同步：${formatTime(pluginStoreInfo.lastSyncedAt)} · 共收录 ${pluginStoreInfo.remoteCount || 0} 个插件`
+      : `本地缓存收录 ${pluginStoreInfo.remoteCount || 0} 个插件`;
+  }
+  if (listEl) {
+    const statuses = Array.isArray(pluginStoreInfo.sourceStatuses) ? pluginStoreInfo.sourceStatuses : [];
+    listEl.innerHTML = statuses.length
+      ? statuses.map((s) => `
+          <div class="store-source-item">
+            <code title="${escapeHtml(s.url)}">${escapeHtml(s.url)}</code>
+            <span class="${s.ok ? 'ok' : 'err'}">
+              ${s.ok
+                ? `✅ ${escapeHtml(s.storeName || '已连通')} · ${escapeHtml(String(s.count || 0))} 个插件 (${escapeHtml(String(s.latencyMs || 0))}ms)`
+                : `❌ ${escapeHtml(s.error || '连接失败')}`}
+            </span>
+          </div>
+        `).join('')
+      : '<div class="muted-text" style="font-size:12px;">点击「🔄 刷新商店」或「💾 保存并刷新商店」即可检测各插件源连通状态。</div>';
+  }
+}
+
+document.querySelector('#open-store-sources-btn')?.addEventListener('click', () => {
+  renderStoreSourcesStatus();
+  pluginSourcesDialog?.showModal();
+});
+document.querySelector('#close-plugin-sources')?.addEventListener('click', () => pluginSourcesDialog?.close());
+document.querySelector('#cancel-plugin-sources')?.addEventListener('click', () => pluginSourcesDialog?.close());
+
+document.querySelector('#refresh-store-btn')?.addEventListener('click', async () => {
+  const btn = document.querySelector('#refresh-store-btn');
+  if (btn) btn.disabled = true;
+  try {
+    message('正在从在线插件源同步最新插件列表…');
+    const res = await window.gptSet.refreshPluginStore();
+    if (res?.store) pluginStoreInfo = res.store;
+    await refreshPluginState({ syncPrompt: false });
+    const okSources = (res?.store?.sourceStatuses || []).filter((s) => s.ok).length;
+    message(`☁️ 插件商店同步完成！连通 ${okSources} 个源，共收录 ${res?.store?.remoteCount || 0} 个在线插件。`);
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+document.querySelector('#save-store-sources-btn')?.addEventListener('click', async () => {
+  const btn = document.querySelector('#save-store-sources-btn');
+  const raw = document.querySelector('#store-sources-textarea')?.value || '';
+  if (btn) btn.disabled = true;
+  try {
+    const res = await window.gptSet.updatePluginStoreSources(raw);
+    if (res?.store) pluginStoreInfo = res.store;
+    renderStoreSourcesStatus();
+    await refreshPluginState({ syncPrompt: false });
+    message('🔗 插件源已保存并完成在线同步！');
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
+document.querySelector('#reset-store-sources-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await window.gptSet.resetPluginStoreSources();
+    if (res?.store) pluginStoreInfo = res.store;
+    renderStoreSourcesStatus();
+    await refreshPluginState({ syncPrompt: false });
+    message('已恢复官方默认插件源（jsDelivr CDN + GitHub Raw 双通道）。');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#store-direct-install-btn')?.addEventListener('click', async () => {
+  const input = document.querySelector('#store-direct-url-input');
+  const url = input?.value?.trim() || '';
+  if (!url) {
+    message('请先输入插件 .json 直链地址。', true);
+    return;
+  }
+  const btn = document.querySelector('#store-direct-install-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const installed = await window.gptSet.installPluginFromUrl(url);
+    if (input) input.value = '';
+    pluginSourcesDialog?.close();
+    if (installed?.id) activePluginId = installed.id;
+    await refreshPluginState({ syncPrompt: true });
+    message(`⬇ 已通过直链成功下载并安装插件「${installed.name}」！`);
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+});
+
 document.querySelector('#plugin-type-select')?.addEventListener('change', (event) => {
   const wrap = document.querySelector('#plugin-custom-script-wrap');
   if (wrap) wrap.hidden = !['custom-script', 'js-console'].includes(event.target.value);
@@ -1342,16 +1484,34 @@ if (pluginCatalogList) {
         if (action === 'open') {
           activePluginId = id;
           renderPluginWorkbench({ syncPrompt: true });
+        } else if (action === 'install-store' || action === 'update-store') {
+          actionBtn.disabled = true;
+          message(action === 'update-store' ? `正在从在线源更新「${plugin.name}」…` : `正在从在线插件商店下载「${plugin.name}」…`);
+          const installed = await window.gptSet.installPluginFromStore(id);
+          activePluginId = installed?.id || id;
+          await refreshPluginState({ syncPrompt: true });
+          message(action === 'update-store'
+            ? `⬆ 插件「${installed?.name || plugin.name}」已在线热更新至 v${installed?.version}！`
+            : `⬇ 已从在线商店下载并启用插件「${installed?.name || plugin.name}」！`);
         } else if (action === 'install') {
           await window.gptSet.setPluginInstalled(id, true);
           activePluginId = id;
           await refreshPluginState({ syncPrompt: true });
           message(`已安装并启用插件「${plugin.name}」！`);
         } else if (action === 'uninstall') {
-          if (!plugin.builtin && !confirm(`确定删除自定义插件「${plugin.name}」？`)) return;
+          if (!plugin.builtin) {
+            const promptText = plugin.remoteAvailable
+              ? `确定卸载插件「${plugin.name}」？\n卸载将移除本地插件文件，之后你随时可在「☁️ 商店/未装」中一键重新下载。`
+              : `「${plugin.name}」为纯本地自建插件（未收录于在线插件源），删除后无法在线重装，确定删除？`;
+            if (!confirm(promptText)) return;
+          }
           await window.gptSet.deletePlugin(id);
           await refreshPluginState({ syncPrompt: true });
-          message(plugin.builtin ? `已停用插件「${plugin.name}」。` : `已删除插件「${plugin.name}」。`);
+          message(plugin.builtin
+            ? `已停用内置插件「${plugin.name}」，可在「☁️ 商店/未装」重新启用。`
+            : plugin.remoteAvailable
+              ? `已卸载「${plugin.name}」，可随时在「☁️ 商店/未装」重新下载安装。`
+              : `已删除本地插件「${plugin.name}」。`);
         } else if (action === 'edit') {
           openPluginDialog(plugin);
         } else if (action === 'export') {
@@ -2460,7 +2620,15 @@ mcpForm.onsubmit = async (event) => {
   }
 };
 
-refreshAll().catch((error) => message(errorText(error), true));
+refreshAll()
+  .then(() => {
+    if (window.gptSet.refreshPluginStore) {
+      window.gptSet.refreshPluginStore()
+        .then(() => refreshPluginState({ quiet: true }))
+        .catch(() => {});
+    }
+  })
+  .catch((error) => message(errorText(error), true));
 
 setInterval(() => {
   if (!document.hidden) {

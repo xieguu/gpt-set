@@ -1,0 +1,15 @@
+{
+  "id": "account-plan-checker",
+  "name": "账号套餐与首月免费资格无损检测",
+  "icon": "📊",
+  "version": "1.0.0",
+  "author": "GPT Set 官方源",
+  "category": "账号工具",
+  "type": "js-console",
+  "builtin": false,
+  "installed": true,
+  "description": "不创建结账单、不消耗优惠资格，一键查询已选环境账号的邮箱、注册国家、当前订阅套餐 (Free/Plus/Team/Pro) 以及是否符合 team-1-month-free 首月免费活动。",
+  "defaultPrompt": "",
+  "customScript": ";(async () => {\n  const sess = await (await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store' })).json();\n  if (!sess || !sess.accessToken) throw new Error('当前环境尚未登录 ChatGPT');\n  const headers = {\n    Authorization: 'Bearer ' + sess.accessToken,\n    'ChatGPT-Account-Id': (sess.account && sess.account.id) || ''\n  };\n  const [me, acctCheck, coupon] = await Promise.all([\n    fetch('/backend-api/me', { credentials: 'include', headers }).then(r => r.json()).catch(() => ({})),\n    fetch('/backend-api/accounts/check/v4-2023-04-27', { credentials: 'include', headers }).then(r => r.json()).catch(() => ({})),\n    fetch('/backend-api/promo_campaign/check_coupon?coupon=team-1-month-free&is_coupon_from_query_param=false', { credentials: 'include', headers }).then(r => r.json()).catch(() => ({}))\n  ]);\n  const accounts = acctCheck.accounts || {};\n  const defaultAcct = accounts.default || Object.values(accounts)[0] || {};\n  const entitlement = defaultAcct.entitlement || {};\n  const summary = {\n    email: me.email || sess.user?.email || '未知',\n    name: me.name || sess.user?.name || '',\n    country: me.country || '未知',\n    plan: entitlement.subscription_plan || 'chatgptfreeplan',\n    hasActiveSub: Boolean(entitlement.has_active_subscription),\n    teamPromoState: coupon.state || 'unknown',\n    sessionExpires: sess.expires || ''\n  };\n  console.table([summary]);\n  return summary;\n})();",
+  "autoEnhance": false
+}

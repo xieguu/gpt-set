@@ -1424,6 +1424,68 @@ input[type="checkbox"]:checked + .keep-switch-ui::after {
   user-select: none;
 }
 
+/* ==================== CPA 风格在线插件商店徽标与源管理 ==================== */
+.plugin-badge.store-cloud {
+  background: #132c4e;
+  color: #7cc4ff;
+  border-color: #2b5a94;
+}
+
+.plugin-badge.update-avail {
+  background: #3a2a0d;
+  color: #ffd479;
+  border-color: #966b1d;
+}
+
+.plugin-tag.store-origin {
+  color: #8cc8ff;
+}
+
+.store-status-wrap {
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #24385c;
+  background: #0a1222;
+}
+
+.store-source-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.store-source-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: #101b31;
+  border: 1px solid #1f3152;
+  font-size: 12px;
+}
+
+.store-source-item code {
+  color: #b8cef0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 410px;
+}
+
+.store-source-item .ok {
+  color: #4ade80;
+  white-space: nowrap;
+}
+
+.store-source-item .err {
+  color: #f87171;
+  white-space: nowrap;
+}
+
 @media (max-width: 1100px) {
   .region-toggle-grid {
     grid-template-columns: 1fr;

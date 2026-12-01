@@ -67,15 +67,17 @@
             <button type="button" class="primary small" id="create-plugin-btn">+ 新增插件</button>
           </div>
           <div class="plugin-market-toolbar">
-            <button type="button" class="secondary small" id="import-plugin-btn">📥 导入 (.json)</button>
-            <button type="button" class="secondary small" id="open-plugins-dir-btn">📂 插件目录</button>
-            <button type="button" class="secondary small" id="open-plugin-docs-btn">📖 规范与接口</button>
+            <button type="button" class="secondary small" id="refresh-store-btn" title="从已配置的在线插件源拉取最新列表与版本">🔄 刷新商店</button>
+            <button type="button" class="secondary small" id="open-store-sources-btn" title="配置在线插件源 (store-sources) 或通过直链安装">🔗 插件源</button>
+            <button type="button" class="secondary small" id="import-plugin-btn">📥 导入</button>
+            <button type="button" class="secondary small" id="open-plugins-dir-btn">📂 目录</button>
+            <button type="button" class="secondary small" id="open-plugin-docs-btn">📖 文档</button>
           </div>
-          <input id="plugin-market-search" type="search" placeholder="搜索插件名称、分类或功能…" aria-label="搜索插件" />
+          <input id="plugin-market-search" type="search" placeholder="搜索本地与云端商店插件…" aria-label="搜索插件" />
           <div class="plugin-filter-tabs">
             <button type="button" class="plugin-filter-btn active" data-plugin-filter="all">全部</button>
             <button type="button" class="plugin-filter-btn" data-plugin-filter="installed">已安装</button>
-            <button type="button" class="plugin-filter-btn" data-plugin-filter="market">未安装</button>
+            <button type="button" class="plugin-filter-btn" data-plugin-filter="market">☁️ 商店未装</button>
           </div>
         </div>
 
@@ -691,6 +693,43 @@ return {
       </div>
       <div class="dialog-actions">
         <button class="primary" value="default">知道了</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- CPA 风格在线插件源管理与直链安装弹窗 -->
+  <dialog id="plugin-sources-dialog" style="width:min(680px,94vw);">
+    <form id="plugin-sources-form" method="dialog">
+      <div class="dialog-title">
+        <h2>🔗 在线插件市场源管理 (Store Sources)</h2>
+        <button type="button" class="icon" id="close-plugin-sources" aria-label="关闭">×</button>
+      </div>
+
+      <label>通过单个插件 URL 直接下载安装（支持 GitHub Raw / jsDelivr / 任意 JSON 直链）
+        <div class="input-action-row">
+          <input type="url" id="store-direct-url-input" placeholder="https://.../xxx.plugin.json" />
+          <button type="button" class="primary" id="store-direct-install-btn">⬇ 直链安装</button>
+        </div>
+      </label>
+
+      <label>在线插件注册表源（<code>store-sources</code>，每行一个 <code>registry.json</code> 地址；支持多源聚合与 GitHub/jsDelivr 自动镜像容灾）
+        <textarea id="store-sources-textarea" rows="4" spellcheck="false" placeholder="https://cdn.jsdelivr.net/gh/xieguu/gpt-set@main/marketplace/registry.json"></textarea>
+      </label>
+
+      <div class="store-status-wrap">
+        <div class="section-title-row">
+          <strong style="font-size:12.5px;color:#cbd9f4;">插件源同步状态</strong>
+          <span id="store-last-sync-text" class="muted-text">尚未同步</span>
+        </div>
+        <div id="store-source-status-list" class="store-source-status-list"></div>
+      </div>
+
+      <p class="hint">卸载来自在线插件源的插件后，本地 <code>plugins\*.plugin.json</code> 会被清理，但插件仍会保留在「☁️ 商店未装」列表中供随时一键重新下载或检测新版本热更新。</p>
+
+      <div class="dialog-actions">
+        <button type="button" class="secondary" id="reset-store-sources-btn">↺ 恢复官方默认源</button>
+        <button type="button" class="secondary" id="cancel-plugin-sources">取消</button>
+        <button type="button" class="primary" id="save-store-sources-btn">💾 保存并刷新商店</button>
       </div>
     </form>
   </dialog>
