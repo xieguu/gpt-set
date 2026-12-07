@@ -1,5 +1,8 @@
 const environmentList = document.querySelector('#environment-list');
 const environmentEmpty = document.querySelector('#empty');
+const remoteAccountsPage = document.querySelector('#remote-accounts-page');
+const remotePageList = document.querySelector('#remote-page-list');
+const remotePageEmpty = document.querySelector('#remote-page-empty');
 const environmentDialog = document.querySelector('#environment-dialog');
 const environmentForm = document.querySelector('#environment-form');
 const pluginMarket = document.querySelector('#plugin-market');
@@ -18,6 +21,7 @@ const pluginDialog = document.querySelector('#plugin-dialog');
 const pluginForm = document.querySelector('#plugin-form');
 const pluginDocsDialog = document.querySelector('#plugin-docs-dialog');
 const pluginSourcesDialog = document.querySelector('#plugin-sources-dialog');
+const remoteLoginDialog = document.querySelector('#remote-login-dialog');
 const archivedCountNode = document.querySelector('#archived-count');
 const archivedDrawerBody = document.querySelector('#archived-drawer-body');
 const keepPage = document.querySelector('#keep-page');
@@ -54,6 +58,11 @@ let pluginGalleryItems = [];
 const pluginLiveProgress = new Map();
 let pluginRunning = false;
 let regionAlignConfig = null;
+let remoteAuthConfig = null;
+let remoteAccounts = [];
+let remoteAccountSearch = '';
+let remoteQuickSearch = '';
+let remoteAuthStatusText = '未连接';
 let pluginStoreInfo = null;
 
 // JS 控制台运行器状态（仿网页端 DevTools Console）
@@ -433,12 +442,14 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   const openBridgeExtBtn = document.querySelector('#workbench-open-bridge-ext');
   const dirSection = document.querySelector('#workbench-dir-section');
   const regionSection = document.querySelector('#workbench-region-section');
+  const remoteAuthSection = document.querySelector('#workbench-remote-auth-section');
   const consoleSection = document.querySelector('#workbench-console-section');
   const gallerySection = document.querySelector('#workbench-gallery-section');
 
   const isJsConsole = plugin.type === 'js-console';
   const isImageBridge = plugin.type === 'image-bridge';
   const isRegionAlign = plugin.type === 'region-align';
+  const isRemoteAuth = plugin.type === 'remote-auth';
   const isTokenExport = plugin.type === 'token-export';
   const isInspect = plugin.type === 'session-inspect' || plugin.type === 'custom-script';
   const isChat = plugin.type === 'chat-broadcast';
@@ -447,11 +458,16 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   if (openBridgeExtBtn) openBridgeExtBtn.hidden = !isImageBridge;
   if (consoleSection) consoleSection.hidden = !isJsConsole;
   if (regionSection) regionSection.hidden = !isRegionAlign;
-  if (dirSection) dirSection.hidden = isJsConsole || isRegionAlign;
+  if (remoteAuthSection) remoteAuthSection.hidden = !isRemoteAuth;
+  if (dirSection) dirSection.hidden = isJsConsole || isRegionAlign || isRemoteAuth;
   if (gallerySection) gallerySection.hidden = isJsConsole;
 
   if (isRegionAlign) {
     renderRegionAlignForm();
+  }
+  if (isRemoteAuth) {
+    renderRemoteAuthForm();
+    renderRemoteAccountLists();
   }
 
   if (isJsConsole) {
@@ -474,8 +490,8 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
     }
   }
   if (promptSection) promptSection.hidden = false;
-  if (pluginPromptInput) pluginPromptInput.hidden = isTokenExport || isImageBridge || isRegionAlign;
-  if (enhanceWrap) enhanceWrap.hidden = isInspect || isChat || isTokenExport || isImageBridge || isRegionAlign;
+  if (pluginPromptInput) pluginPromptInput.hidden = isTokenExport || isImageBridge || isRegionAlign || isRemoteAuth;
+  if (enhanceWrap) enhanceWrap.hidden = isInspect || isChat || isTokenExport || isImageBridge || isRegionAlign || isRemoteAuth;
   if (runDlBtn) {
     runDlBtn.hidden = isInspect || isChat;
     runDlBtn.textContent = isTokenExport
@@ -484,7 +500,9 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
         ? '🔌 从选中环境卸载停用桥接扩展'
         : isRegionAlign
           ? '🔌 解除选中窗口动态时区覆盖'
-          : '⬇ 仅从选中窗口下载当前最新原图';
+          : isRemoteAuth
+            ? '⬇ 批量从远端拉取更新选中已关联环境'
+            : '⬇ 仅从选中窗口下载当前最新原图';
   }
   if (copyAllTokensBtn) copyAllTokensBtn.hidden = !isTokenExport;
   if (copyAllJsonBtn) copyAllJsonBtn.hidden = !isTokenExport;
@@ -493,6 +511,7 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
     if (isTokenExport) promptLabel.textContent = '3. 一键批量提取与导出（自动读取所选账号的 /api/auth/session 并保存文件）';
     else if (isImageBridge) promptLabel.textContent = '3. 图片桥接扩展注入与 MCP 收件箱同步（按所选环境启用/卸载扩展并拉取已捕获原图）';
     else if (isRegionAlign) promptLabel.textContent = '3. 批量检测出口 IP 并对齐时区（无需打开窗口即可通过环境代理识别时区，已打开窗口将实时热更新）';
+    else if (isRemoteAuth) promptLabel.textContent = '3. 批量同步选中本地环境与远端服务器（可先上传登录好的本地环境，或批量拉取更新）';
     else if (isInspect) promptLabel.textContent = '3. 巡检备注 / 脚本执行（无需输入提示词，直接点击下方按钮执行）';
     else if (isChat) promptLabel.textContent = '3. 输入要群发到各窗口的提问文本';
     else if (isPipeline) promptLabel.textContent = '3. 输入多步接力提示词（使用 --- 分隔每一步，最后一步自动触发原图下载）';
@@ -503,6 +522,7 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
     if (isTokenExport) runGenBtn.textContent = '🔑 一键导出选中账号的 accessToken';
     else if (isImageBridge) runGenBtn.textContent = '🌉 为选中环境启用桥接扩展并同步收件箱图片';
     else if (isRegionAlign) runGenBtn.textContent = '🌐 立即识别选中环境出口 IP 并对齐时区';
+    else if (isRemoteAuth) runGenBtn.textContent = '☁️ 批量上传选中本地环境 Cookie 到远端';
     else if (isInspect) runGenBtn.textContent = '🔍 立即巡检选中窗口并采集状态快照';
     else if (isChat) runGenBtn.textContent = '🚀 群发文本到选中窗口并采集回复快照';
     else if (isPipeline) runGenBtn.textContent = '🚀 启动多步接力工作流并自动下载原图';
@@ -573,7 +593,11 @@ function renderPluginWorkbench({ syncPrompt = false } = {}) {
                         : '🟢 桥接已启用（打开环境自动挂载）')
                     : activePlugin?.type === 'region-align'
                       ? `${env.lastRegionInfo?.countryCode ? `🟢 ${escapeHtml(env.lastRegionInfo.countryCode)} · ` : (isOpen ? '🟢 ' : '⚪ ')}${escapeHtml(env.timezone || 'Asia/Shanghai')} (${escapeHtml(env.locale || 'zh-CN')})`
-                      : activePlugin?.type === 'js-console'
+                      : activePlugin?.type === 'remote-auth'
+                        ? (env.remoteAccountId
+                          ? `☁️ 已关联远端 · 同步于 ${escapeHtml(formatTime(env.remoteSyncedAt))}`
+                          : '⚪ 未关联远端（点击上传即可存入云端）')
+                        : activePlugin?.type === 'js-console'
                       ? (isOpen ? '🟢 已打开 · 可即时执行 JS' : '⚪ 未打开（运行时自动打开）')
                       : isOpen
                         ? '🟢 已打开窗口'
@@ -642,6 +666,27 @@ function renderPluginGallery() {
             ${item.cleared ? '' : `<div>出口 IP：<code>${escapeHtml(item.ip || '未知')}</code>${item.apiHost ? ` · 接口 ${escapeHtml(item.apiHost)} (${escapeHtml(String(item.latencyMs || 0))}ms)` : ''}</div>`}
             <div>生效区域：<code>${escapeHtml(item.timezone || 'Asia/Shanghai')}</code> · <code>${escapeHtml(item.locale || 'zh-CN')}</code></div>
             ${item.verifiedInWindow ? `<div>窗口内核实测：<code>${escapeHtml(item.verifiedInWindow)}</code> ✅</div>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'remote-auth') {
+      const actionLabel = item.action === 'pull'
+        ? '已拉取登录态'
+        : item.action === 'updated'
+          ? '已更新远端'
+          : '已上传建档';
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="plugin-badge store-cloud">${escapeHtml(actionLabel)}</span>
+            <span class="plugin-tag">${escapeHtml(String(item.cookieCount || 0))} 条 Cookie</span>
+          </div>
+          <div class="gallery-meta">
+            <strong title="#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}">#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>远端账号 ID：<code>${escapeHtml(item.remoteAccountId || '—')}</code></div>
+            <div>凭证状态：${item.hasSessionToken ? '✅ 含 SessionToken 与完整 Cookie' : '🍪 完整 Cookie 包'}</div>
+            <div>详情：${escapeHtml(item.prompt || '')}</div>
           </div>
         </article>
       `;
@@ -791,7 +836,9 @@ function openPluginDialog(plugin = null) {
 
 function renderEnvironments() {
   const isArchivedTab = currentView === 'environments' && filter === 'archived';
+  const isRemoteTab = currentView === 'environments' && filter === 'remote';
   if (pluginMarket) pluginMarket.hidden = !isArchivedTab;
+  if (remoteAccountsPage) remoteAccountsPage.hidden = !isRemoteTab;
 
   if (isArchivedTab) {
     environmentEmpty.hidden = true;
@@ -800,9 +847,16 @@ function renderEnvironments() {
     return;
   }
 
+  if (isRemoteTab) {
+    environmentEmpty.hidden = true;
+    environmentList.hidden = true;
+    renderRemoteAccountsPage();
+    return;
+  }
+
   environmentList.hidden = currentView !== 'environments';
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
-  const inFilter = environments.filter((env) => !env.archived);
+  const inFilter = environments.filter((env) => !env.archived && env.accountSource !== 'remote');
   const shown = inFilter.filter((env) => {
     if (!normalizedQuery) return true;
     const boundMcp = env.mcpInstanceId ? getMcpInstance(env.mcpInstanceId) : null;
@@ -847,9 +901,12 @@ function renderEnvironments() {
           代理：${env.proxy ? escapeHtml(env.proxy) : '跟随系统'}<br>
           区域：${env.lastRegionInfo?.countryCode ? `${escapeHtml(env.lastRegionInfo.countryCode)} · ` : ''}${escapeHtml(env.timezone || 'Asia/Shanghai')} (${escapeHtml(env.locale || 'zh-CN')})<br>
           MCP：<span title="${escapeHtml(mcpDescription)}">${escapeHtml(boundMcp?.name || (env.mcpInstanceId ? '绑定失效' : '未绑定'))}</span>
+          ${env.remoteAccountId ? `<br><span class="env-cloud-badge" title="远端 ID：${escapeHtml(env.remoteAccountId)}">☁️ 云端已关联 · ${escapeHtml(formatTime(env.remoteSyncedAt))}</span>` : ''}
         </div>
         <div class="actions">
           <button class="primary" data-action="open" data-id="${escapeHtml(env.id)}">打开</button>
+          <button class="secondary" data-action="push-remote" data-id="${escapeHtml(env.id)}">${env.remoteAccountId ? '☁️ 同步远端' : '☁️ 上传远端'}</button>
+          ${env.remoteAccountId ? `<button class="secondary" data-action="pull-remote" data-id="${escapeHtml(env.id)}">⬇ 拉取远端</button>` : ''}
           <button class="secondary" data-action="export-token" data-id="${escapeHtml(env.id)}">提取 Token</button>
           <button class="secondary" data-action="edit" data-id="${escapeHtml(env.id)}">编辑</button>
           <button class="secondary" data-action="copy" data-id="${escapeHtml(env.id)}">复制</button>
@@ -1020,6 +1077,7 @@ async function refreshAll() {
     refreshPluginState({ quiet: true, syncPrompt: true }),
     refreshKeepState({ quiet: true }),
     refreshRegionAlignConfig(),
+    refreshRemoteAuthConfig(),
   ]);
 }
 
@@ -1043,8 +1101,31 @@ async function performEnvironmentAction(action, id) {
   try {
     if (action === 'open') {
       const result = await window.gptSet.open(id);
-      await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true })]);
+      await Promise.all([
+      refreshEnvironments(),
+      refreshPluginState({ quiet: true }),
+      activePlugin?.type === 'remote-auth' ? refreshRemoteAccounts({ quiet: true }) : Promise.resolve(),
+    ]);
       message(result?.loadError ? `「${env.name}」窗口已创建，但页面加载失败：${result.loadError}` : `已打开「${env.name}」独立窗口。`, Boolean(result?.loadError));
+    } else if (action === 'push-remote') {
+      if (!remoteAuthConfig?.configured) {
+        openRemoteAuthPluginPage();
+        return message('尚未配置远端账号 API 服务器，已为你跳转到插件配置页。', true);
+      }
+      message(`正在将「${env.name}」的最新登录态上传至远端服务器…`);
+      const res = await window.gptSet.pushEnvironmentToRemote(id);
+      await Promise.all([refreshEnvironments(), refreshRemoteAccounts({ quiet: true })]);
+      message(`☁️ 已将「${env.name}」${res.action === 'updated' ? '同步更新至' : '上传保存到'}远端服务器（${res.cookieCount} 条 Cookie）！`);
+    } else if (action === 'pull-remote') {
+      if (!env.remoteAccountId) return message('该环境尚未关联远端账号。', true);
+      message(`正在从远端拉取「${env.name}」最新登录态…`);
+      const res = await window.gptSet.pullRemoteAccountLogin({
+        remoteAccountId: env.remoteAccountId,
+        targetEnvironmentId: env.id,
+        openWindow: true,
+      });
+      await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true }), refreshRemoteAccounts({ quiet: true })]);
+      message(`✅ 已从远端拉取写入 ${res.cookiesInjected} 条 Cookie 并打开「${res.environmentName}」！`);
     } else if (action === 'export-token') {
       message(`正在提取「${env.name}」的 accessToken…`);
       const res = await window.gptSet.extractEnvironmentToken(id);
@@ -1181,15 +1262,18 @@ function showEnvironmentView(tab) {
   currentView = 'environments';
   filter = tab.dataset.filter;
   const isArchived = filter === 'archived';
+  const isRemote = filter === 'remote';
   environmentSearch.hidden = isArchived;
+  environmentSearch.placeholder = isRemote ? '搜索远端账号名称、邮箱、备注或地址' : '搜索环境、地址或代理';
   mcpPage.hidden = true;
   if (keepPage) keepPage.hidden = true;
-  document.querySelector('.mcp-panel').hidden = false;
-  document.querySelector('#add').hidden = false;
+  document.querySelector('.mcp-panel').hidden = isRemote;
+  document.querySelector('#add').hidden = isRemote;
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
   environmentRenderSignature = '';
   renderEnvironments();
   if (isArchived) refreshPluginState({ quiet: true });
+  if (isRemote) refreshRemoteAuthConfig().catch(() => {});
 }
 
 async function showKeepPage() {
@@ -1198,6 +1282,7 @@ async function showKeepPage() {
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.id === 'keep-chatgpt-tab'));
   environmentList.hidden = true;
   environmentEmpty.hidden = true;
+  if (remoteAccountsPage) remoteAccountsPage.hidden = true;
   if (pluginMarket) pluginMarket.hidden = true;
   mcpPage.hidden = true;
   document.querySelector('.mcp-panel').hidden = true;
@@ -1212,6 +1297,7 @@ async function showMcpPage() {
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.id === 'mcp-address'));
   environmentList.hidden = true;
   environmentEmpty.hidden = true;
+  if (remoteAccountsPage) remoteAccountsPage.hidden = true;
   if (pluginMarket) pluginMarket.hidden = true;
   if (keepPage) keepPage.hidden = true;
   document.querySelector('.mcp-panel').hidden = true;
@@ -2072,7 +2158,11 @@ async function executePluginBatch(mode) {
     const successCount = results.filter((r) => r.ok).length;
     pluginGalleryItems = [...results, ...pluginGalleryItems].slice(0, 24);
     renderPluginGallery();
-    await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true })]);
+    await Promise.all([
+      refreshEnvironments(),
+      refreshPluginState({ quiet: true }),
+      activePlugin?.type === 'remote-auth' ? refreshRemoteAccounts({ quiet: true }) : Promise.resolve(),
+    ]);
     if (pluginResultSummary) {
       pluginResultSummary.textContent = response?.batchJsonPath
         ? `执行完成：成功导出 ${successCount} / ${results.length} 个账号 · 已保存 ${response.batchJsonPath}`
@@ -2108,7 +2198,11 @@ function latestValidTokenRecords() {
   return list.sort((a, b) => (a.environmentIndex || 0) - (b.environmentIndex || 0));
 }
 
-document.querySelector('#plugin-run-generate')?.addEventListener('click', () => executePluginBatch('generate'));
+document.querySelector('#plugin-run-generate')?.addEventListener('click', () => {
+  const activePlugin = getActivePlugin();
+  const mode = activePlugin?.type === 'remote-auth' ? 'push' : 'generate';
+  executePluginBatch(mode);
+});
 document.querySelector('#plugin-run-download-only')?.addEventListener('click', () => {
   const activePlugin = getActivePlugin();
   const mode = activePlugin?.type === 'token-export'
@@ -2117,7 +2211,9 @@ document.querySelector('#plugin-run-download-only')?.addEventListener('click', (
       ? 'disable-bridge'
       : activePlugin?.type === 'region-align'
         ? 'clear-override'
-        : 'download-only';
+        : activePlugin?.type === 'remote-auth'
+          ? 'pull'
+          : 'download-only';
   executePluginBatch(mode);
 });
 
@@ -2229,6 +2325,500 @@ document.querySelector('#export-tokens-shortcut')?.addEventListener('click', asy
     ? `已打开「账号 AccessToken 一键批量导出」插件并全选 ${pool.length} 个账号，点击「🔑 一键导出选中账号的 accessToken」即可执行！`
     : '已打开「账号 AccessToken 一键批量导出」插件，请先创建并登录环境。');
 });
+
+// ==================== 远端账号云登录与同步插件与快捷入口逻辑 ====================
+
+function readRemoteAuthFormPayload() {
+  return {
+    serverUrl: String(document.querySelector('#remote-server-url')?.value || '').trim(),
+    apiToken: String(document.querySelector('#remote-api-token')?.value || '').trim(),
+    authHeaderName: String(document.querySelector('#remote-auth-header')?.value || 'Authorization').trim() || 'Authorization',
+    timeoutMs: Number.parseInt(document.querySelector('#remote-timeout-ms')?.value || '10000', 10),
+    allowInsecureHttp: Boolean(document.querySelector('#remote-allow-http')?.checked),
+    autoPushOnClose: Boolean(document.querySelector('#remote-auto-push-close')?.checked),
+    openWindowAfterPull: Boolean(document.querySelector('#remote-open-after-pull')?.checked),
+    syncMetadataOnPull: Boolean(document.querySelector('#remote-sync-metadata')?.checked),
+  };
+}
+
+function renderRemoteAuthForm() {
+  if (!remoteAuthConfig) return;
+  const urlEl = document.querySelector('#remote-server-url');
+  const tokenEl = document.querySelector('#remote-api-token');
+  const headerEl = document.querySelector('#remote-auth-header');
+  const timeoutEl = document.querySelector('#remote-timeout-ms');
+  const allowHttpEl = document.querySelector('#remote-allow-http');
+  const autoPushEl = document.querySelector('#remote-auto-push-close');
+  const openPullEl = document.querySelector('#remote-open-after-pull');
+  const syncMetaEl = document.querySelector('#remote-sync-metadata');
+  const statusEl = document.querySelector('#remote-conn-status');
+
+  if (urlEl && !urlEl.matches(':focus')) urlEl.value = remoteAuthConfig.serverUrl || '';
+  if (tokenEl && !tokenEl.matches(':focus')) tokenEl.value = remoteAuthConfig.apiToken || '';
+  if (headerEl && !headerEl.matches(':focus')) headerEl.value = remoteAuthConfig.authHeaderName || 'Authorization';
+  if (timeoutEl && !timeoutEl.matches(':focus')) timeoutEl.value = String(remoteAuthConfig.timeoutMs || 10000);
+  if (allowHttpEl) allowHttpEl.checked = Boolean(remoteAuthConfig.allowInsecureHttp);
+  if (autoPushEl) autoPushEl.checked = remoteAuthConfig.autoPushOnClose !== false;
+  if (openPullEl) openPullEl.checked = remoteAuthConfig.openWindowAfterPull !== false;
+  if (syncMetaEl) syncMetaEl.checked = remoteAuthConfig.syncMetadataOnPull !== false;
+  if (statusEl) {
+    statusEl.textContent = remoteAuthConfig.configured ? remoteAuthStatusText : '尚未配置远端服务器';
+  }
+}
+
+function formatCredentialBadge(acc) {
+  if (acc.credentialType === 'session-token') return '🔑 SessionToken';
+  if (acc.credentialType === 'mixed' || acc.hasSessionToken) {
+    return `🍪 Cookie (${acc.cookieCount || 0}) + Token`;
+  }
+  return `🍪 Cookie (${acc.cookieCount || 0})`;
+}
+
+function renderRemoteAccountItemsHtml(items, { isQuickDialog = false } = {}) {
+  if (!remoteAuthConfig?.configured) {
+    return '<div class="remote-empty-tip">尚未配置远端账号 API 服务器地址，请先填写服务器地址与 API Token 并保存。</div>';
+  }
+  if (!items.length) {
+    return '<div class="remote-empty-tip">远端暂无匹配的账号记录。可先在本地登录后点击「☁️ 上传远端」，或展开下方表单直接录入 SessionToken / Cookie JSON。</div>';
+  }
+  return items.map((acc) => {
+    const linkedBadge = acc.linkedEnvironmentIndex
+      ? `<span class="plugin-badge">#${escapeHtml(String(acc.linkedEnvironmentIndex))} 已关联本地</span>`
+      : '<span class="plugin-badge store-cloud">云端待拉取</span>';
+    const credBadge = `<span class="plugin-tag">${escapeHtml(formatCredentialBadge(acc))}</span>`;
+    const subBits = [
+      acc.email ? `邮箱：${acc.email}` : '',
+      acc.baseUrl || 'https://chatgpt.com/',
+      acc.proxy ? `代理：${acc.proxy}` : '',
+      `版本 v${acc.version || 1}`,
+      `更新：${formatTime(acc.updatedAt)}`,
+    ].filter(Boolean).join(' · ');
+    return `
+      <div class="remote-account-row" data-remote-id="${escapeHtml(acc.id)}">
+        <div class="remote-account-info">
+          <div class="remote-account-title">
+            <strong title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</strong>
+            ${linkedBadge}
+            ${credBadge}
+          </div>
+          <div class="remote-account-meta">${escapeHtml(subBits)}${acc.notes ? `<br>备注：${escapeHtml(acc.notes)}` : ''}</div>
+        </div>
+        <div class="remote-account-actions">
+          <button type="button" class="primary small" data-remote-action="pull-login" data-remote-id="${escapeHtml(acc.id)}">🚀 拉取并登录</button>
+          <button type="button" class="secondary small" data-remote-action="pull-silent" data-remote-id="${escapeHtml(acc.id)}">⬇ 仅同步 Cookie</button>
+          ${isQuickDialog ? '' : `<button type="button" class="secondary danger small" data-remote-action="delete" data-remote-id="${escapeHtml(acc.id)}">删除</button>`}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function filterRemoteAccounts(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return remoteAccounts;
+  return remoteAccounts.filter((acc) => [acc.id, acc.name, acc.email, acc.notes, acc.baseUrl, acc.linkedEnvironmentName]
+    .some((field) => String(field || '').toLowerCase().includes(q)));
+}
+
+function renderRemoteAccountsPage() {
+  if (!remoteAccountsPage || !remotePageList || !remotePageEmpty) return;
+  const summaryEl = document.querySelector('#remote-page-summary');
+  const emptyTitle = document.querySelector('#remote-page-empty-title');
+  const emptyDesc = document.querySelector('#remote-page-empty-desc');
+  const configured = Boolean(remoteAuthConfig?.configured);
+  if (summaryEl) {
+    summaryEl.textContent = configured
+      ? `${remoteAuthConfig.serverUrl} · ${remoteAuthStatusText}（点击「🚀 连接并打开」自动拉取最新登录态并打开独立窗口）`
+      : '尚未配置远端账号 API 服务器，请先点击右侧「⚙️ 服务器配置」填入地址与令牌。';
+  }
+
+  const shown = configured ? filterRemoteAccounts(searchQuery) : [];
+  remotePageEmpty.hidden = shown.length !== 0;
+  remotePageList.hidden = shown.length === 0;
+
+  if (!configured) {
+    if (emptyTitle) emptyTitle.textContent = '尚未连接远端账号服务器';
+    if (emptyDesc) emptyDesc.textContent = '点击「⚙️ 服务器配置」填写远端服务器地址与 API Token 后，即可在此直接启用服务器提供的账号。';
+    remotePageList.innerHTML = '';
+    return;
+  }
+
+  if (!shown.length) {
+    if (searchQuery.trim() && remoteAccounts.length) {
+      if (emptyTitle) emptyTitle.textContent = '没有匹配的远端账号';
+      if (emptyDesc) emptyDesc.textContent = '换个搜索关键词，或清空搜索框查看全部服务器账号。';
+    } else {
+      if (emptyTitle) emptyTitle.textContent = '远端服务器当前有 0 个账号';
+      if (emptyDesc) emptyDesc.textContent = '可点击下方「⬆️ 批量上传本地账号」把本机账号同步上云，或在网页控制台导入/添加账号后再刷新。';
+    }
+    remotePageList.innerHTML = '';
+    return;
+  }
+
+  remotePageList.innerHTML = shown.map((acc, idx) => {
+    const isOpen = acc.linkedEnvironmentId && openEnvironmentIds.has(acc.linkedEnvironmentId);
+    const linkLabel = acc.linkedEnvironmentId
+      ? (isOpen ? `🟢 窗口运行中（本地通道 #${acc.linkedEnvironmentIndex}）` : `🔗 已建立隔离通道（#${acc.linkedEnvironmentIndex}）`)
+      : '☁️ 首次连接将自动创建隔离通道';
+    return `
+      <article class="card remote-account-card">
+        <div class="card-head-row">
+          <span class="env-index-badge remote-index-badge">☁️ #${idx + 1}</span>
+          <h2 title="${escapeHtml(acc.name)}">${escapeHtml(acc.name)}</h2>
+        </div>
+        <p class="url" title="${escapeHtml(acc.baseUrl || 'https://chatgpt.com/')}">${escapeHtml(acc.baseUrl || 'https://chatgpt.com/')}</p>
+        <div class="meta">
+          凭证：${escapeHtml(formatCredentialBadge(acc))} · v${escapeHtml(String(acc.version || 1))}<br>
+          ${acc.email ? `邮箱：${escapeHtml(acc.email)}<br>` : ''}
+          代理：${acc.proxy ? escapeHtml(acc.proxy) : '跟随本机系统'} · 区域：${escapeHtml(acc.timezone || 'Asia/Shanghai')} (${escapeHtml(acc.locale || 'zh-CN')})<br>
+          远端更新：${escapeHtml(formatTime(acc.updatedAt))}<br>
+          状态：<span class="env-cloud-badge">${escapeHtml(linkLabel)}</span>
+          ${acc.notes ? `<br>备注：${escapeHtml(acc.notes)}` : ''}
+        </div>
+        <div class="actions">
+          <button class="primary" data-remote-action="pull-login" data-remote-id="${escapeHtml(acc.id)}">🚀 连接并打开</button>
+          <button class="secondary" data-remote-action="pull-silent" data-remote-id="${escapeHtml(acc.id)}">🔄 刷新登录态</button>
+          ${acc.linkedEnvironmentId ? `<button class="secondary" data-remote-action="push-linked" data-remote-id="${escapeHtml(acc.id)}" data-env-id="${escapeHtml(acc.linkedEnvironmentId)}">☁️ 回传最新</button>` : ''}
+          <button class="secondary danger" data-remote-action="delete" data-remote-id="${escapeHtml(acc.id)}">删除远端</button>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+function renderRemoteAccountLists() {
+  const workbenchList = document.querySelector('#remote-account-list');
+  if (workbenchList) {
+    workbenchList.innerHTML = renderRemoteAccountItemsHtml(filterRemoteAccounts(remoteAccountSearch), { isQuickDialog: false });
+  }
+  const quickList = document.querySelector('#remote-quick-list');
+  if (quickList) {
+    quickList.innerHTML = renderRemoteAccountItemsHtml(filterRemoteAccounts(remoteQuickSearch), { isQuickDialog: true });
+  }
+  const statusEl = document.querySelector('#remote-conn-status');
+  if (statusEl) {
+    statusEl.textContent = remoteAuthConfig?.configured ? remoteAuthStatusText : '尚未配置远端服务器';
+  }
+  if (currentView === 'environments' && filter === 'remote') {
+    renderRemoteAccountsPage();
+  }
+}
+
+function populateRemoteQuickTargetSelect() {
+  const select = document.querySelector('#remote-quick-target-env');
+  if (!select) return;
+  const current = select.value;
+  select.innerHTML = '<option value="">自动匹配已关联环境（未关联则新建隔离环境）</option>'
+    + environments.map((env, idx) => (
+      `<option value="${escapeHtml(env.id)}">覆盖写入 #${idx + 1} ${escapeHtml(env.name)}</option>`
+    )).join('');
+  if (environments.some((env) => env.id === current)) select.value = current;
+}
+
+async function refreshRemoteAccounts({ quiet = false } = {}) {
+  if (!window.gptSet.listRemoteAccounts) return;
+  if (!remoteAuthConfig?.configured) {
+    remoteAccounts = [];
+    remoteAuthStatusText = '尚未配置远端服务器';
+    renderRemoteAccountLists();
+    return;
+  }
+  try {
+    const res = await window.gptSet.listRemoteAccounts();
+    remoteAccounts = Array.isArray(res?.accounts) ? res.accounts : [];
+    remoteAuthStatusText = `已连接 · ${remoteAccounts.length} 个远端账号`;
+    renderRemoteAccountLists();
+    const quickStatus = document.querySelector('#remote-quick-status');
+    if (quickStatus) {
+      quickStatus.textContent = `远端服务器：${remoteAuthConfig.serverUrl} · 共 ${remoteAccounts.length} 个账号（点击「🚀 拉取并登录」自动注入 Cookie 并打开窗口）`;
+    }
+  } catch (error) {
+    remoteAuthStatusText = `连接失败：${errorText(error)}`;
+    renderRemoteAccountLists();
+    const quickStatus = document.querySelector('#remote-quick-status');
+    if (quickStatus) {
+      quickStatus.textContent = `读取远端账号失败：${errorText(error)}`;
+    }
+    if (!quiet) throw error;
+  }
+}
+
+async function refreshRemoteAuthConfig() {
+  if (!window.gptSet.getRemoteAuthConfig) return;
+  try {
+    remoteAuthConfig = await window.gptSet.getRemoteAuthConfig();
+    renderRemoteAuthForm();
+    if (remoteAuthConfig.configured) {
+      await refreshRemoteAccounts({ quiet: true });
+    } else {
+      renderRemoteAccountLists();
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+function openRemoteAuthPluginPage() {
+  const archivedTab = document.querySelector('.tab[data-filter="archived"]');
+  if (archivedTab) showEnvironmentView(archivedTab);
+  activePluginId = 'remote-account-sync';
+  refreshPluginState({ quiet: true, syncPrompt: true })
+    .then(() => refreshRemoteAuthConfig())
+    .catch(() => {});
+}
+
+async function openRemoteLoginQuickDialog() {
+  if (!remoteLoginDialog) return;
+  await refreshRemoteAuthConfig();
+  populateRemoteQuickTargetSelect();
+  const quickSearchInput = document.querySelector('#remote-quick-search');
+  if (quickSearchInput) quickSearchInput.value = remoteQuickSearch;
+  const quickStatus = document.querySelector('#remote-quick-status');
+  if (!remoteAuthConfig?.configured) {
+    if (quickStatus) {
+      quickStatus.textContent = '尚未配置远端账号 API 服务器，请先点击右侧「⚙️ 配置插件」填写服务器地址与 API Token。';
+    }
+    renderRemoteAccountLists();
+    remoteLoginDialog.showModal();
+    return;
+  }
+  if (quickStatus) quickStatus.textContent = `正在从 ${remoteAuthConfig.serverUrl} 拉取远端账号列表…`;
+  remoteLoginDialog.showModal();
+  await refreshRemoteAccounts({ quiet: true });
+}
+
+async function handleRemoteAccountListAction(event, { fromQuickDialog = false } = {}) {
+  const btn = event.target.closest('[data-remote-action]');
+  if (!btn) return;
+  const action = btn.dataset.remoteAction;
+  const remoteId = btn.dataset.remoteId;
+  if (!remoteId) return;
+
+  const targetEnvSelect = fromQuickDialog ? document.querySelector('#remote-quick-target-env') : null;
+  const targetEnvironmentId = targetEnvSelect ? targetEnvSelect.value : '';
+
+  btn.disabled = true;
+  try {
+    if (action === 'pull-login' || action === 'pull-silent') {
+      const openWindow = action === 'pull-login';
+      message(openWindow ? '正在从远端拉取账号登录态并准备打开窗口…' : '正在后台拉取远端 Cookie 写入本地环境…');
+      const res = await window.gptSet.pullRemoteAccountLogin({
+        remoteAccountId: remoteId,
+        targetEnvironmentId,
+        openWindow,
+      });
+      await Promise.all([
+        refreshEnvironments(),
+        refreshPluginState({ quiet: true }),
+        refreshRemoteAccounts({ quiet: true }),
+      ]);
+      populateRemoteQuickTargetSelect();
+      if (fromQuickDialog && openWindow && remoteLoginDialog?.open) {
+        remoteLoginDialog.close();
+      }
+      const envTag = res.createdNew ? `新建环境「${res.environmentName}」` : `环境「${res.environmentName}」`;
+      message(res.loadError
+        ? `已写入 ${res.cookiesInjected} 条 Cookie 到${envTag}，但窗口加载出错：${res.loadError}`
+        : `✅ 已从远端拉取 ${res.cookiesInjected} 条 Cookie 到${envTag}${openWindow ? '并打开窗口' : ''}！`, Boolean(res.loadError));
+    } else if (action === 'push-linked') {
+      const envId = btn.dataset.envId;
+      if (!envId) throw new Error('该远端账号尚未在本地打开过隔离通道。');
+      message('正在将本地隔离通道的最新 Cookie 回传到远端服务器…');
+      const res = await window.gptSet.pushEnvironmentToRemote(envId, { remoteAccountId: remoteId });
+      await Promise.all([refreshEnvironments(), refreshRemoteAccounts({ quiet: true })]);
+      message(`☁️ 已将最新登录态回传更新至远端服务器（${res.cookieCount} 条 Cookie）！`);
+    } else if (action === 'delete') {
+      const acc = remoteAccounts.find((item) => item.id === remoteId);
+      if (!confirm(`确认从远端服务器删除账号「${acc?.name || remoteId}」？（不会删除本地环境，仅解除云端关联）`)) return;
+      await window.gptSet.deleteRemoteAccount(remoteId);
+      await Promise.all([refreshEnvironments(), refreshRemoteAccounts({ quiet: true })]);
+      message(`已从远端服务器删除「${acc?.name || remoteId}」。`);
+    }
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.querySelector('#remote-toggle-token-btn')?.addEventListener('click', (event) => {
+  const input = document.querySelector('#remote-api-token');
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  event.currentTarget.textContent = show ? '隐藏' : '显示';
+});
+
+document.querySelector('#remote-save-config-btn')?.addEventListener('click', async () => {
+  try {
+    remoteAuthConfig = await window.gptSet.updateRemoteAuthConfig(readRemoteAuthFormPayload());
+    renderRemoteAuthForm();
+    if (remoteAuthConfig.configured) {
+      await refreshRemoteAccounts({ quiet: true });
+      message('☁️ 远端账号 API 配置已保存并已尝试拉取账号列表！');
+    } else {
+      renderRemoteAccountLists();
+      message('已保存配置（当前未填写远端服务器地址）。');
+    }
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#remote-test-conn-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    const res = await window.gptSet.testRemoteAuthConnection(readRemoteAuthFormPayload());
+    remoteAuthStatusText = `连接正常 · ${res.accountCount} 个账号 (${res.latencyMs}ms)`;
+    renderRemoteAuthForm();
+    message(`✅ 远端服务器连接成功！共 ${res.accountCount} 个账号 · 延迟 ${res.latencyMs}ms${res.encrypted ? ' · AES-256-GCM 加密存储' : ''}`);
+  } catch (error) {
+    remoteAuthStatusText = `连接失败：${errorText(error)}`;
+    renderRemoteAuthForm();
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.querySelector('#remote-refresh-accounts-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    await refreshRemoteAccounts({ quiet: false });
+    message(`🔄 已刷新远端账号列表（共 ${remoteAccounts.length} 个账号）。`);
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.querySelector('#remote-account-search')?.addEventListener('input', (event) => {
+  remoteAccountSearch = event.target.value || '';
+  renderRemoteAccountLists();
+});
+
+document.querySelector('#remote-quick-search')?.addEventListener('input', (event) => {
+  remoteQuickSearch = event.target.value || '';
+  renderRemoteAccountLists();
+});
+
+document.querySelector('#remote-account-list')?.addEventListener('click', (event) => {
+  handleRemoteAccountListAction(event, { fromQuickDialog: false });
+});
+
+document.querySelector('#remote-quick-list')?.addEventListener('click', (event) => {
+  handleRemoteAccountListAction(event, { fromQuickDialog: true });
+});
+
+remotePageList?.addEventListener('click', (event) => {
+  handleRemoteAccountListAction(event, { fromQuickDialog: false });
+});
+
+document.querySelector('#remote-page-refresh-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    await refreshRemoteAuthConfig();
+    await refreshRemoteAccounts({ quiet: false });
+    message(`🔄 已刷新远端服务器账号列表（共 ${remoteAccounts.length} 个账号）。`);
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.querySelector('#remote-page-quick-dialog-btn')?.addEventListener('click', () => {
+  openRemoteLoginQuickDialog().catch((error) => message(errorText(error), true));
+});
+
+function openRemoteBatchUploadWorkbench() {
+  const archivedTab = document.querySelector('.tab[data-filter="archived"]');
+  if (archivedTab) showEnvironmentView(archivedTab);
+  activePluginId = 'remote-account-sync';
+  if (pluginNumberInput) pluginNumberInput.dataset.touched = '1';
+  selectedPluginEnvIds.clear();
+  const localEnvs = environments.filter((env) => !env.archived && env.accountSource !== 'remote');
+  localEnvs.forEach((env) => selectedPluginEnvIds.add(env.id));
+  syncNumberInputFromSelection();
+  refreshPluginState({ quiet: true, syncPrompt: true })
+    .then(() => refreshRemoteAuthConfig())
+    .catch(() => {});
+  message(localEnvs.length
+    ? `已为你全选 ${localEnvs.length} 个本地账号，点击「☁️ 批量上传选中本地环境 Cookie 到远端」即可一键同步上云！`
+    : '已打开「远端账号云登录与同步」工作台。');
+}
+
+document.querySelector('#remote-page-batch-upload-btn')?.addEventListener('click', openRemoteBatchUploadWorkbench);
+document.querySelector('#remote-page-empty-upload')?.addEventListener('click', openRemoteBatchUploadWorkbench);
+document.querySelector('#remote-page-settings-btn')?.addEventListener('click', openRemoteAuthPluginPage);
+document.querySelector('#remote-page-empty-settings')?.addEventListener('click', openRemoteAuthPluginPage);
+
+document.querySelector('#remote-direct-submit-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    const payload = {
+      name: document.querySelector('#remote-direct-name')?.value?.trim() || '',
+      email: document.querySelector('#remote-direct-email')?.value?.trim() || '',
+      baseUrl: document.querySelector('#remote-direct-baseurl')?.value?.trim() || 'https://chatgpt.com/',
+      proxy: document.querySelector('#remote-direct-proxy')?.value?.trim() || '',
+      sessionToken: document.querySelector('#remote-direct-token')?.value?.trim() || '',
+      cookiesJson: document.querySelector('#remote-direct-cookies')?.value?.trim() || '',
+    };
+    const account = await window.gptSet.createRemoteAccountDirect(payload);
+    ['#remote-direct-name', '#remote-direct-email', '#remote-direct-proxy', '#remote-direct-token', '#remote-direct-cookies']
+      .forEach((sel) => { const el = document.querySelector(sel); if (el) el.value = ''; });
+    await refreshRemoteAccounts({ quiet: true });
+    message(`☁️ 已将远端账号「${account.name}」加密上传至服务器！`);
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.querySelector('#remote-login-shortcut')?.addEventListener('click', () => {
+  const remoteTab = document.querySelector('.tab[data-filter="remote"]');
+  if (remoteTab) {
+    showEnvironmentView(remoteTab);
+    return;
+  }
+  openRemoteLoginQuickDialog().catch((error) => message(errorText(error), true));
+});
+
+document.querySelector('#close-remote-login-dialog')?.addEventListener('click', () => remoteLoginDialog?.close());
+document.querySelector('#cancel-remote-login-dialog')?.addEventListener('click', () => remoteLoginDialog?.close());
+document.querySelector('#remote-quick-refresh-btn')?.addEventListener('click', async (event) => {
+  const btn = event.currentTarget;
+  btn.disabled = true;
+  try {
+    await refreshRemoteAccounts({ quiet: false });
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+document.querySelector('#remote-quick-open-settings-btn')?.addEventListener('click', () => {
+  remoteLoginDialog?.close();
+  openRemoteAuthPluginPage();
+});
+
+if (window.gptSet.onRemoteAuthSyncEvent) {
+  window.gptSet.onRemoteAuthSyncEvent((event) => {
+    refreshEnvironments().catch(() => {});
+    refreshRemoteAccounts({ quiet: true }).catch(() => {});
+    if (event?.type === 'pushed' && event?.source === 'auto-close') {
+      message(`☁️ 关闭窗口后已自动将「${event.environmentName}」最新登录态（${event.cookieCount} 条 Cookie）回传至远端服务器。`);
+    } else if (event?.type === 'auto-push-error') {
+      message(`关闭窗口自动回传「${event.environmentName}」Cookie 失败：${event.error}`, true);
+    }
+  });
+}
 
 // ==================== KeepChatGPT 独立功能中心逻辑 ====================
 

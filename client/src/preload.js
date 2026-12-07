@@ -73,4 +73,19 @@ contextBridge.exposeInMainWorld('gptSet', {
   getRegionAlignConfig: () => ipcRenderer.invoke('region:getConfig'),
   updateRegionAlignConfig: (patch) => ipcRenderer.invoke('region:updateConfig', patch),
   resetRegionAlignConfig: () => ipcRenderer.invoke('region:resetConfig'),
+  // 远端账号云登录与同步插件
+  getRemoteAuthConfig: () => ipcRenderer.invoke('remoteAuth:getConfig'),
+  updateRemoteAuthConfig: (patch) => ipcRenderer.invoke('remoteAuth:updateConfig', patch),
+  resetRemoteAuthConfig: () => ipcRenderer.invoke('remoteAuth:resetConfig'),
+  testRemoteAuthConnection: (overrideConfig) => ipcRenderer.invoke('remoteAuth:testConnection', overrideConfig),
+  listRemoteAccounts: (options) => ipcRenderer.invoke('remoteAuth:listAccounts', options),
+  pullRemoteAccountLogin: (options) => ipcRenderer.invoke('remoteAuth:pullLogin', options),
+  pushEnvironmentToRemote: (environmentId, options) => ipcRenderer.invoke('remoteAuth:pushEnvironment', environmentId, options),
+  createRemoteAccountDirect: (input) => ipcRenderer.invoke('remoteAuth:createAccount', input),
+  deleteRemoteAccount: (remoteAccountId) => ipcRenderer.invoke('remoteAuth:deleteAccount', remoteAccountId),
+  onRemoteAuthSyncEvent: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('remoteAuth:syncEvent', listener);
+    return () => ipcRenderer.removeListener('remoteAuth:syncEvent', listener);
+  },
 });

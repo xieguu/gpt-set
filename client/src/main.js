@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session, ipcMain, shell, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, session, ipcMain, shell, dialog, clipboard, net } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
@@ -7,6 +7,7 @@ const { LIMITS: COOKIE_TRANSFER_LIMITS, buildPackage, parsePackage, cookieToSetD
 const { ImagePluginManager } = require('./image-plugin');
 const { KeepChatGptManager } = require('./keep-chatgpt');
 const { RegionAlignManager } = require('./region-align');
+const { RemoteAuthManager } = require('./remote-auth');
 
 const DEFAULT_URL = 'https://chatgpt.com/';
 const USER_DATA_DIRECTORY = 'gpt-set-client';
@@ -22,6 +23,7 @@ let mcpManager;
 let imagePluginManager;
 let keepChatGptManager;
 let regionAlignManager;
+let remoteAuthManager;
 let environmentWriteQueue = Promise.resolve();
 const activeEnvironmentSessions = new Set();
 const extensionSignatures = new Map();
@@ -165,7 +167,7 @@ function sanitizeInput(input, current = {}) {
   const nextBridgeEnabled = input.imageBridgeEnabled === undefined
     ? (current.imageBridgeEnabled !== false)
     : (input.imageBridgeEnabled === true || input.imageBridgeEnabled === 'on');
-  return {
+  const next = {
     ...current,
     name,
     provider: input.provider === 'custom' ? 'custom' : 'chatgpt',
@@ -179,6 +181,50 @@ function sanitizeInput(input, current = {}) {
     ),
     updatedAt: new Date().toISOString(),
   };
+  for (const key of ['remoteAccountId', 'remoteAccountName', 'remoteServerUrl', 'remoteSyncedAt']) {
+    if (Object.prototype.hasOwnProperty.call(input, key)) {
+      next[key] = String(input[key] || '').trim().slice(0, 256);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'remoteVersion')) {
+    const parsedVersion = Number(input.remoteVersion);
+    next.remoteVersion = Number.isFinite(parsedVersion) && parsedVersion > 0 ? parsedVersion : undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'accountSource')) {
+    next.accountSource = input.accountSource === 'remote' ? 'remote' : 'local';
+  } else if (!next.accountSource) {
+    next.accountSource = 'local';
+  }
+  return next;
+}
+
+async function createEnvironmentRecord(input) {
+  assertEnvironmentConfig();
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  const environment = sanitizeInput(input, { id, partition: `persist:gpt-env-${id}`, createdAt: now, archived: false });
+  environments.unshift(environment);
+  try {
+    await persistEnvironments();
+  } catch (error) {
+    environments = environments.filter((item) => item.id !== id);
+    throw error;
+  }
+  return clone(environment);
+}
+
+async function updateEnvironmentRecord(id, input) {
+  const environment = findEnvironment(id);
+  const original = { ...environment };
+  Object.assign(environment, sanitizeInput({ ...environment, ...input }, environment));
+  try {
+    await persistEnvironments();
+  } catch (error) {
+    Object.assign(environment, original);
+    throw error;
+  }
+  if (activeEnvironmentSessions.has(id)) await applyImageBridgeExtension(environment, { force: true });
+  return clone(environment);
 }
 
 function isImageBridgePluginEnabled() {
@@ -330,7 +376,10 @@ function configureChildWindow(child, environment) {
   child.on('closed', () => {
     const windows = environmentWindows.get(environment.id);
     windows?.delete(child);
-    if (!windows?.size) environmentWindows.delete(environment.id);
+    if (!windows?.size) {
+      environmentWindows.delete(environment.id);
+      remoteAuthManager?.handleWindowClosed(environment.id).catch(console.error);
+    }
   });
   child.removeMenu();
   const childUa = chromiumUserAgent();
@@ -423,7 +472,10 @@ async function openEnvironment(id) {
   win.on('closed', () => {
     const windows = environmentWindows.get(environment.id);
     windows?.delete(win);
-    if (!windows?.size) environmentWindows.delete(environment.id);
+    if (!windows?.size) {
+      environmentWindows.delete(environment.id);
+      remoteAuthManager?.handleWindowClosed(environment.id).catch(console.error);
+    }
   });
   environment.lastOpenedAt = new Date().toISOString();
   await persistEnvironments();
@@ -536,28 +588,8 @@ function registerMcpHandlers() {
 
 function registerEnvironmentHandlers() {
   ipcMain.handle('environments:list', () => { assertEnvironmentConfig(); return clone(environments); });
-  ipcMain.handle('environments:create', async (_event, input) => {
-    const now = new Date().toISOString();
-    const id = randomUUID();
-    const environment = sanitizeInput(input, { id, partition: `persist:gpt-env-${id}`, createdAt: now, archived: false });
-    environments.unshift(environment);
-    try { await persistEnvironments(); } catch (error) {
-      environments = environments.filter((item) => item.id !== id);
-      throw error;
-    }
-    return clone(environment);
-  });
-  ipcMain.handle('environments:update', async (_event, id, input) => {
-    const environment = findEnvironment(id);
-    const original = { ...environment };
-    Object.assign(environment, sanitizeInput(input, environment));
-    try { await persistEnvironments(); } catch (error) {
-      Object.assign(environment, original);
-      throw error;
-    }
-    if (activeEnvironmentSessions.has(id)) await applyImageBridgeExtension(environment, { force: true });
-    return clone(environment);
-  });
+  ipcMain.handle('environments:create', async (_event, input) => createEnvironmentRecord(input));
+  ipcMain.handle('environments:update', async (_event, id, input) => updateEnvironmentRecord(id, input));
   ipcMain.handle('environments:copy', async (_event, id) => {
     const source = findEnvironment(id);
     const now = new Date().toISOString();
@@ -565,6 +597,8 @@ function registerEnvironmentHandlers() {
     const copy = {
       ...source, id: newId, name: `${source.name} 副本`, partition: `persist:gpt-env-${newId}`,
       createdAt: now, updatedAt: now, lastOpenedAt: undefined, windowBounds: undefined,
+      accountSource: 'local',
+      remoteAccountId: '', remoteAccountName: '', remoteServerUrl: '', remoteSyncedAt: '', remoteVersion: undefined,
     };
     environments.unshift(copy);
     try { await persistEnvironments(); } catch (error) {
@@ -760,12 +794,18 @@ function registerPluginHandlers() {
   ipcMain.handle('plugin:refreshStore', () => imagePluginManager.refreshStore());
   ipcMain.handle('plugin:installFromStore', async (_event, pluginId) => {
     const installed = await imagePluginManager.installFromStore(pluginId);
+    if (installed?.type === 'remote-auth' && installed.remoteConfig) {
+      await remoteAuthManager?.applyPluginPreset(installed.remoteConfig).catch(() => {});
+    }
     await syncAllActiveImageBridges();
     await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
     return installed;
   });
   ipcMain.handle('plugin:installFromUrl', async (_event, directUrl) => {
     const installed = await imagePluginManager.installFromUrl(directUrl);
+    if (installed?.type === 'remote-auth' && installed.remoteConfig) {
+      await remoteAuthManager?.applyPluginPreset(installed.remoteConfig).catch(() => {});
+    }
     await syncAllActiveImageBridges();
     await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
     return installed;
@@ -780,6 +820,9 @@ function registerPluginHandlers() {
     });
     if (canceled || !filePaths[0]) return null;
     const imported = await imagePluginManager.importPluginFromFile(filePaths[0]);
+    if (imported?.type === 'remote-auth' && imported.remoteConfig) {
+      await remoteAuthManager?.applyPluginPreset(imported.remoteConfig).catch(() => {});
+    }
     await syncAllActiveImageBridges();
     return imported;
   });
@@ -793,7 +836,19 @@ function registerPluginHandlers() {
       filters: [{ name: 'GPT Set Plugin JSON', extensions: ['json'] }],
     });
     if (canceled || !filePath) return false;
-    await fs.writeFile(filePath, JSON.stringify(plugin, null, 2), 'utf8');
+    const exportPayload = { ...plugin };
+    if (plugin.type === 'remote-auth' && remoteAuthManager) {
+      const cfg = remoteAuthManager.getConfig();
+      exportPayload.remoteConfig = {
+        serverUrl: cfg.serverUrl,
+        authHeaderName: cfg.authHeaderName,
+        allowInsecureHttp: cfg.allowInsecureHttp,
+        autoPushOnClose: cfg.autoPushOnClose,
+        openWindowAfterPull: cfg.openWindowAfterPull,
+        syncMetadataOnPull: cfg.syncMetadataOnPull,
+      };
+    }
+    await fs.writeFile(filePath, JSON.stringify(exportPayload, null, 2), 'utf8');
     return true;
   });
   ipcMain.handle('plugin:openFile', async (_event, filePath) => {
@@ -867,6 +922,21 @@ function registerRegionAlignHandlers() {
   });
 }
 
+function registerRemoteAuthHandlers() {
+  ipcMain.handle('remoteAuth:getConfig', async () => {
+    await remoteAuthManager.reloadIfChangedOnDisk();
+    return remoteAuthManager.getConfig();
+  });
+  ipcMain.handle('remoteAuth:updateConfig', (_event, patch) => remoteAuthManager.updateConfig(patch || {}));
+  ipcMain.handle('remoteAuth:resetConfig', () => remoteAuthManager.resetConfig());
+  ipcMain.handle('remoteAuth:testConnection', (_event, overrideConfig) => remoteAuthManager.testConnection(overrideConfig));
+  ipcMain.handle('remoteAuth:listAccounts', (_event, options) => remoteAuthManager.listRemoteAccounts(options || {}));
+  ipcMain.handle('remoteAuth:pullLogin', (_event, options) => remoteAuthManager.pullAndLogin(options || {}));
+  ipcMain.handle('remoteAuth:pushEnvironment', (_event, environmentId, options) => remoteAuthManager.pushEnvironment(environmentId, options || {}));
+  ipcMain.handle('remoteAuth:createAccount', (_event, input) => remoteAuthManager.createRemoteAccountDirectly(input || {}));
+  ipcMain.handle('remoteAuth:deleteAccount', (_event, remoteAccountId) => remoteAuthManager.deleteRemoteAccount(remoteAccountId));
+}
+
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
@@ -891,6 +961,7 @@ if (!hasSingleInstanceLock) {
     getMainWindow: () => mainWindow,
     getMcpManager: () => mcpManager,
     getRegionAlignManager: () => regionAlignManager,
+    getRemoteAuthManager: () => remoteAuthManager,
     syncEnvironmentBridge: async (environmentId, { enabled } = {}) => {
       const environment = findEnvironment(environmentId);
       if (typeof enabled === 'boolean') {
@@ -927,6 +998,24 @@ if (!hasSingleInstanceLock) {
     openEnvironment,
   });
   await keepChatGptManager.load();
+  remoteAuthManager = new RemoteAuthManager({
+    app,
+    session,
+    getEnvironments: () => environments,
+    getEnvironmentWindows: () => environmentWindows,
+    createEnvironment: createEnvironmentRecord,
+    updateEnvironment: updateEnvironmentRecord,
+    persistEnvironments,
+    openEnvironment,
+    isPluginInstalled: () => imagePluginManager.isRemoteAuthInstalled(),
+    fetchImpl: (url, init) => net.fetch(url, init),
+    onSyncEvent: (event) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('remoteAuth:syncEvent', event);
+      }
+    },
+  });
+  await remoteAuthManager.load();
   if (!environmentsConfigError) {
     const fallbackMcpId = defaultMcpInstanceId();
     const migrated = environments.some((environment) => environment.mcpInstanceId === undefined);
@@ -942,6 +1031,7 @@ if (!hasSingleInstanceLock) {
   registerPluginHandlers();
   registerKeepChatGptHandlers();
   registerRegionAlignHandlers();
+  registerRemoteAuthHandlers();
   createMainWindow();
   if (environmentsConfigError) dialog.showErrorBox('环境配置损坏', environmentsConfigError.message);
   for (const instance of mcpManager.instances.filter((item) => item.autoStart)) {

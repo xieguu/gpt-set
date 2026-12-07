@@ -2,9 +2,9 @@
 
 # GPT Set
 
-### Windows 多账号 ChatGPT 客户端 · 插件工作台 · 本地 MCP 管理器
+### Windows 多账号 ChatGPT 客户端 · 本地/远端云账号 · 插件工作台 · 本地 MCP 管理器
 
-用独立 Chromium 环境隔离多账号登录会话；内置可扩展插件市场、IP 自动时区对齐、JS 控制台、KeepChatGPT 增强中心与本地多实例 MCP 工作区。
+用独立 Chromium 环境隔离多账号登录会话；支持 **本地账号 / 远端服务器账号双标签管理**、配套 AES-256-GCM 加密远端账号 API 与 Web 控制台、可扩展插件市场、IP 自动时区对齐、JS 控制台、KeepChatGPT 增强中心与本地多实例 MCP 工作区。
 
 [![Release](https://img.shields.io/github/v/release/xieguu/gpt-set?display_name=tag&label=release)](https://github.com/xieguu/gpt-set/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)](https://github.com/xieguu/gpt-set/releases)
@@ -22,6 +22,7 @@
 ## 核心能力 🎯
 
 - [x] **多账号环境隔离**：每个环境拥有独立 Chromium `partition`（Cookie、LocalStorage、IndexedDB、缓存和 Service Worker 互不干扰）。
+- [x] **本地 / 远端账号双标签与云端 API 登录**：主界面分为 **「💻 本地账号」** 与 **「☁️ 远端账号」** 独立标签页；配套零依赖 `remote-account-server/`（AES-256-GCM 静态加密 + 内置 Web 管理控制台），兼容拉取完整 Cookie 会话包或单条 `SessionToken` 自动注入登录，并支持手动及关闭窗口时自动回传最新 Cookie。
 - [x] **代理与自动时区对齐**：环境支持系统代理或独立 `HTTP / HTTPS / SOCKS4 / SOCKS5` 代理；内置可配置 **IP 自动时区与区域对齐插件**，通过 Chromium 原生协议按真实出口 IP 自动匹配城市级时区与语言。
 - [x] **可扩展插件市场与批量工作台**：支持按窗口编号（如 `#1, #3`）单选或批量执行生图无损下载、AccessToken 静默提取、图片桥接扩展管理、群发提问及自定义 `.plugin.json` 插件导入导出。
 - [x] **网页端风格 JS 控制台插件**：支持在任意环境窗口上下文运行表达式、顶层 `await` 与异步自执行脚本，内置 `$` / `$$` / `$x` / `$_` / `copy()` / `clear()` 与 `console` 分级日志捕获。
@@ -51,7 +52,7 @@ npm install
 npm start
 ```
 
-首次启动会迁移已有的 `local-mcp-server\.env` 默认配置，并创建 MCP 多实例配置；已有浏览器 `partition` 和登录状态会保留。
+依赖安装完成后，也可直接双击项目根目录的 `start-gpt-set.bat` 一键启动桌面客户端。首次启动会迁移已有的 `local-mcp-server\.env` 默认配置，并创建 MCP 多实例配置；已有浏览器 `partition` 和登录状态会保留。
 
 ## 插件市场与多窗口工作台 🧩
 
@@ -66,6 +67,7 @@ npm start
 | **💻 JS 控制台运行器** | `js-console` | 仿 DevTools Console 交互面板，支持表达式自动求值、顶层 `await`、异步 IIFE、剪贴板 `copy()`、快捷代码片段、日志导出及一键弹出原生 DevTools |
 | **🌉 MCP 图片桥接扩展** | `image-bridge` | 统一管理各环境的 `GPT Set Image Bridge` 浏览器扩展启停，自动捕获生成图片投递至绑定 MCP 收件箱并支持同步归档 |
 | **🔑 账号 AccessToken 一键批量导出** | `token-export` | 优先通过后台会话静默读取 `/api/auth/session`，批量提取各账号 `accessToken`、邮箱与过期时间，自动生成 JSON 与 TXT |
+| **☁️ 远端账号云登录与同步** | `remote-auth` | 连接远端账号 API 服务器（配套 `remote-account-server/`），兼容拉取完整 Cookie 会话包与单条 `SessionToken` 一键写入隔离环境并打开登录；支持主界面顶部 **「☁️ 远端登录」** 快捷弹窗及关闭窗口时自动回传最新 Cookie |
 | **💬 多窗口群发提问与回答采集** | `chat-broadcast` | 向多个环境同步下发同一提问，等待回答完成后采集文本与窗口快照进行横向对比 |
 | **📝 多步提示词接力生图工作流** | `prompt-pipeline` | 使用 `---` 分隔多步提示词按序接力执行，最后一步自动触发无损原图下载 |
 | **🔍 多窗口会话巡检与状态快照** | `session-inspect` | 批量检测选定窗口页面连通性与登录态，采集实时画面快照归档 |
@@ -76,6 +78,19 @@ npm start
 - **API 列表自定义**：默认内置 `api.ip.sb`、`ipwho.is`、`ipapi.co` 并发竞速及 `chatgpt.com/cdn-cgi/trace` 兜底；可随时增删或替换为自有/带 Token 的 GeoIP 接口（兼容主流 JSON 字段与 `key=value` 文本格式）。
 - **超时与缓存保护**：可设置超时上限（默认 `2800ms`，超时自动回退环境原有时区，不阻塞窗口打开）与同代理缓存分钟数（设为 `0` 则每次打开均实时请求）。
 - **一键启停**：在左侧插件列表点击「卸载」即可全局关闭自动时区对齐并恢复系统默认。
+
+## 远端账号云登录与同步 ☁️
+
+GPT Set 在主界面顶部提供 **「💻 本地账号」** 与 **「☁️ 远端账号」** 两个独立标签页，并在插件市场内置 **「☁️ 远端账号云登录与同步」**（`remote-auth`），配合仓库内置的零依赖加密服务端 [`remote-account-server/`](remote-account-server/README.md) 实现跨设备账号登录态同步：
+
+- **双标签清晰隔离**：
+  - **「💻 本地账号」**：管理本地独立隔离环境，卡片提供 **「☁️ 上传远端 / 同步远端」** 与 **「⬇ 拉取远端」** 按钮。
+  - **「☁️ 远端账号」**：直接以卡片网格列出服务器提供的全部账号，支持搜索过滤、**「🚀 连接并打开」**（自动拉取最新登录态并建立专属隔离通道 `accountSource: 'remote'`，不混入本地账号列表）、**「🔄 刷新登录态」**、**「☁️ 回传最新」**、**「⬆️ 批量上传本地账号」** 与 **「🎯 拉取到指定环境」**。
+- **双凭证格式兼容**：同时支持完整 **Cookie 会话包**（含 `gpt-set-cookie-sessions` 与 `HttpOnly` Cookie）及单条 **`SessionToken`**（`__Secure-next-auth.session-token`，超过 3800 字节自动按 NextAuth 规范分片写入）。
+- **安全与自动同步**：
+  - 服务端采用 `AES-256-GCM` + `scrypt` 加密落盘，列表接口绝不暴露凭证；采用 `timingSafeEqual` 校验 `Authorization: Bearer <API_TOKEN>` / `X-API-Key`；内置 Web 管理控制台（浏览器访问服务端根路径 `/` 或子路径 `/gpt-accounts/` 即可管理账号和导入登录态包）。
+  - 客户端通过 Electron 原生 `net.fetch` 请求远端（自动兼容系统代理与证书），非本机地址默认强制 HTTPS；关闭已关联远端账号的最后一个窗口时可自动回传刷新后的最新 Cookie。
+- **快速部署服务端**：详见 [remote-account-server/README.md](remote-account-server/README.md)（支持 Node.js 20+ 直接启动、Docker、`systemd` 守护进程以及 Caddy/Nginx HTTPS 子路径反代）。
 
 ## KeepChatGPT 增强中心 🛡️
 
@@ -139,10 +154,12 @@ client/                          Electron 桌面客户端主程序
   src/image-plugin.js            插件市场、批量工作台与 JS 控制台执行引擎
   src/keep-chatgpt.js            KeepChatGPT 增强管理与页面热注入引擎
   src/region-align.js            IP 判断 API 竞速识别与 Chromium 原生时区/语言对齐模块
+  src/remote-auth.js             远端账号云登录 API 客户端、双凭证注入与窗口关闭自动回传模块
   src/mcp-manager.js             本地 MCP 多实例与 Cloudflare Tunnel 进程管理
   src/cookie-transfer.js         环境登录态 Cookie 导入导出校验与打包
   src/renderer.js / index.html   多视图工作台前端界面与交互逻辑
 local-mcp-server/                Streamable HTTP 本地文件 MCP 服务
+remote-account-server/           零依赖 AES-256-GCM 加密远端账号 API 服务（支持直接运行或 Docker 部署）
 chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 设计说明.md                       架构设计文档
 ```
@@ -156,6 +173,7 @@ chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 %APPDATA%\gpt-set-client\plugins\                  用户自定义插件包 (.plugin.json)
 %APPDATA%\gpt-set-client\keep-chatgpt-config.json  KeepChatGPT 增强中心全局配置
 %APPDATA%\gpt-set-client\region-align-config.json  IP 自动时区对齐 API 与策略配置
+%APPDATA%\gpt-set-client\remote-auth-config.json   远端账号云登录 API 地址、令牌与自动回传策略配置
 %APPDATA%\gpt-set-client\Partitions\               各环境独立 Chromium 登录会话数据
 %APPDATA%\gpt-set-client\extensions\               环境专属桥接扩展副本
 ```
@@ -165,7 +183,7 @@ chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 - MCP 默认只监听 `127.0.0.1`，对外暴露必须显式启动 Tunnel。
 - 每个 MCP 实例默认使用独立高熵 Bearer Token。
 - 删除操作必须显式传入 `confirm=true`。
-- 不要提交 `mcp-instances.json`、`.env`、公网 Token 或 `%APPDATA%` 会话目录；查询 Token 泄露后应立即轮换。
+- 不要提交 `mcp-instances.json`、`remote-auth-config.json`、`remote-account-server/.env`、`remote-account-server/data/`、`.env`、公网 Token 或 `%APPDATA%` 会话目录；查询 Token 泄露后应立即轮换。
 
 ## 开发验证
 
@@ -173,11 +191,13 @@ chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 npm ci --prefix local-mcp-server
 npm run check --prefix client
 npm test --prefix client
+npm run check --prefix remote-account-server
+npm test --prefix remote-account-server
 npm test --prefix local-mcp-server
 npm run test:integration --prefix client
 ```
 
-单元测试（共 54 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫，以及多格式 IP 地理接口解析与 CDP 原生时区/语言对齐。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
+单元测试（共 61 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫、多格式 IP 地理接口解析与 CDP 原生时区/语言对齐，以及远端账号 API 静态加密存储、双凭证（完整 Cookie / SessionToken）拉取登录与关闭窗口自动回传。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
 
 ## License
 

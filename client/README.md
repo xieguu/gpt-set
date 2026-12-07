@@ -9,6 +9,8 @@ npm install
 npm start
 ```
 
+依赖安装完成后，也可直接双击仓库根目录的 `start-gpt-set.bat` 启动桌面客户端。主界面支持 **「💻 本地账号」** 与 **「☁️ 远端账号」** 双标签页，分别用于启用本地隔离环境与连接远端服务器提供的账号。
+
 ## 构建 Windows 便携版
 
 需要 Windows x64、Node.js 20 或更高版本以及 npm：
@@ -51,6 +53,7 @@ npm run test:integration
 
 - 环境元数据：`%APPDATA%\gpt-set-client\environments.json`
 - MCP 多实例：`%APPDATA%\gpt-set-client\mcp-instances.json`
+- 远端账号 API 配置：`%APPDATA%\gpt-set-client\remote-auth-config.json`
 - 登录会话：`%APPDATA%\gpt-set-client\Partitions`
 
 环境配置使用原子写入和 `.bak` 恢复。MCP 实例可分别选择工作目录和端口，并支持并发运行。删除或重新安装源码不会主动清理 Chromium partition。

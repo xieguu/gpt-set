@@ -14,6 +14,7 @@
       <p>独立浏览器环境 · 多账号会话隔离 · 多 MCP 实例 · 可扩展插件市场</p>
     </div>
     <div class="header-actions">
+      <button id="remote-login-shortcut" class="primary">☁️ 远端登录</button>
       <button id="export-tokens-shortcut" class="primary">🔑 导出 AccessToken</button>
       <button id="import" class="secondary">导入配置</button>
       <button id="export" class="secondary">导出配置</button>
@@ -26,7 +27,8 @@
     <section class="toolbar">
       <div class="toolbar-left">
         <div class="tabs">
-          <button class="tab active" data-filter="active">使用中</button>
+          <button class="tab active" data-filter="active">💻 本地账号</button>
+          <button class="tab" data-filter="remote">☁️ 远端账号</button>
           <button class="tab" data-filter="archived">已归档 · 插件市场</button>
           <button class="tab" id="keep-chatgpt-tab">🛡️ KeepChatGPT 增强</button>
           <button class="tab" id="mcp-address">MCP 地址</button>
@@ -54,6 +56,31 @@
       <button id="empty-add" class="primary">创建首个环境</button>
     </section>
     <section id="environment-list" class="grid" aria-live="polite"></section>
+
+    <!-- 远端服务器提供的账号独立标签页 -->
+    <section id="remote-accounts-page" class="remote-accounts-page" hidden>
+      <section class="mcp-panel remote-page-panel">
+        <div>
+          <strong>☁️ 服务器远端账号</strong>
+          <p id="remote-page-summary">正在读取远端服务器账号…</p>
+        </div>
+        <div class="mcp-actions">
+          <button type="button" id="remote-page-refresh-btn" class="secondary">🔄 刷新远端</button>
+          <button type="button" id="remote-page-quick-dialog-btn" class="secondary">🎯 拉取到指定环境</button>
+          <button type="button" id="remote-page-batch-upload-btn" class="secondary">⬆️ 批量上传本地账号</button>
+          <button type="button" id="remote-page-settings-btn" class="primary">⚙️ 服务器配置</button>
+        </div>
+      </section>
+      <section id="remote-page-empty" class="empty" hidden>
+        <h2 id="remote-page-empty-title">远端服务器还没有账号</h2>
+        <p id="remote-page-empty-desc">你可以先在「💻 本地账号」点击「☁️ 上传远端」，或前往服务器配置 / 网页控制台录入账号。</p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+          <button type="button" id="remote-page-empty-upload" class="primary">⬆️ 批量上传本地账号</button>
+          <button type="button" id="remote-page-empty-settings" class="secondary">⚙️ 服务器配置</button>
+        </div>
+      </section>
+      <section id="remote-page-list" class="grid" aria-live="polite"></section>
+    </section>
 
     <!-- 已归档界面下的可扩展插件市场与插件工作台 -->
     <section id="plugin-market" class="plugin-market" hidden>
@@ -169,6 +196,103 @@
           <details class="region-override-details">
             <summary>高级可选：国家码默认时区覆盖规则（仅当接口只返回国家码而无精确城市时区时生效）</summary>
             <textarea id="region-country-overrides" rows="2" spellcheck="false" placeholder="每行一条：国家码=IANA时区,语言（例如：US=America/Los_Angeles,en-US）"></textarea>
+          </details>
+        </div>
+
+        <!-- 远端账号云登录与同步插件配置与账号列表面板 -->
+        <div class="workbench-section remote-auth-section" id="workbench-remote-auth-section" hidden>
+          <div class="section-title-row">
+            <strong>2. 远端账号 API 服务器配置与同步策略</strong>
+            <div class="quick-select-actions">
+              <button type="button" class="secondary small" id="remote-test-conn-btn">🔌 测试连接</button>
+              <button type="button" class="primary small" id="remote-save-config-btn">💾 保存配置</button>
+              <button type="button" class="secondary small" id="remote-refresh-accounts-btn">🔄 刷新远端账号</button>
+            </div>
+          </div>
+
+          <div class="twocol region-num-row">
+            <label>远端 API 服务器地址（支持 HTTPS 或本机调试 HTTP）
+              <input type="url" id="remote-server-url" placeholder="例如：https://accounts.example.com 或 http://127.0.0.1:8790" />
+            </label>
+            <label>访问令牌 (API Token / Bearer)
+              <div class="input-action-row">
+                <input type="password" id="remote-api-token" placeholder="填写服务端配置的 API_TOKEN" autocomplete="off" />
+                <button type="button" class="secondary small" id="remote-toggle-token-btn">显示</button>
+              </div>
+            </label>
+          </div>
+
+          <div class="twocol region-num-row">
+            <label>鉴权请求头名称（默认 Authorization 自动拼接 Bearer）
+              <input type="text" id="remote-auth-header" value="Authorization" placeholder="Authorization 或 X-API-Key" />
+            </label>
+            <label>请求超时上限（毫秒）
+              <input type="number" id="remote-timeout-ms" min="2000" max="30000" step="500" value="10000" />
+            </label>
+          </div>
+
+          <div class="region-toggle-grid">
+            <label class="check region-check-card">
+              <input type="checkbox" id="remote-auto-push-close" checked />
+              <span><strong>关闭窗口时自动回传最新 Cookie</strong><small>关联远端账号的环境在关闭所有窗口后，自动将最新登录态加密回传服务端</small></span>
+            </label>
+            <label class="check region-check-card">
+              <input type="checkbox" id="remote-open-after-pull" checked />
+              <span><strong>拉取登录后自动打开窗口</strong><small>写入远端 Cookie / SessionToken 后立即打开或刷新对应隔离窗口</small></span>
+            </label>
+            <label class="check region-check-card">
+              <input type="checkbox" id="remote-sync-metadata" checked />
+              <span><strong>拉取时同步代理/时区等元数据</strong><small>将远端账号记录的站点地址、代理、语言和时区同步到本地环境</small></span>
+            </label>
+          </div>
+
+          <label class="check" style="font-size:12px;color:#9eb5d8;">
+            <input type="checkbox" id="remote-allow-http" />
+            允许非本机明文 HTTP 地址（仅建议在可信局域网/内网隧道中使用，公网请务必启用 HTTPS）
+          </label>
+
+          <div class="remote-accounts-box">
+            <div class="section-title-row">
+              <strong>远端账号库（一键拉取写入本地隔离环境并登录）</strong>
+              <div class="quick-select-actions">
+                <input type="search" id="remote-account-search" placeholder="搜索远端账号名、邮箱或备注…" aria-label="搜索远端账号" />
+                <span id="remote-conn-status" class="muted-text">未连接</span>
+              </div>
+            </div>
+            <div id="remote-account-list" class="remote-account-list">
+              <div class="remote-empty-tip">配置上方远端 API 地址与 Token 后，点击「🔄 刷新远端账号」即可拉取云端账号列表。</div>
+            </div>
+          </div>
+
+          <details class="region-override-details" id="remote-direct-create-details">
+            <summary>＋ 手动录入远端账号（直接粘贴 SessionToken 或导出的 Cookie JSON 上传到服务器）</summary>
+            <div class="remote-direct-form">
+              <div class="twocol region-num-row">
+                <label>账号名称（必填）
+                  <input type="text" id="remote-direct-name" maxlength="80" placeholder="例如：团队共享账号 #1" />
+                </label>
+                <label>邮箱 / 备注（可选）
+                  <input type="text" id="remote-direct-email" maxlength="160" placeholder="例如：team01@example.com" />
+                </label>
+              </div>
+              <div class="twocol region-num-row">
+                <label>站点地址
+                  <input type="url" id="remote-direct-baseurl" value="https://chatgpt.com/" />
+                </label>
+                <label>独立代理（可选）
+                  <input type="text" id="remote-direct-proxy" placeholder="留空跟随系统，如 http://127.0.0.1:7890" />
+                </label>
+              </div>
+              <label class="region-textarea-label">SessionToken（__Secure-next-auth.session-token 值，可选；与下方 Cookie JSON 至少填一项）
+                <textarea id="remote-direct-token" rows="2" spellcheck="false" placeholder="粘贴 __Secure-next-auth.session-token 的值…"></textarea>
+              </label>
+              <label class="region-textarea-label">完整 Cookie JSON（可选；支持 Cookie 数组或导出的 gpt-set-cookie-sessions JSON）
+                <textarea id="remote-direct-cookies" rows="3" spellcheck="false" placeholder='例如：[{"name":"__Secure-next-auth.session-token","value":"...","domain":"chatgpt.com","hostOnly":true,"path":"/","secure":true,"httpOnly":true,"session":false,"expirationDate":1893456000,"sameSite":"lax"}]'></textarea>
+              </label>
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="primary small" id="remote-direct-submit-btn">☁️ 上传保存到远端服务器</button>
+              </div>
+            </div>
           </details>
         </div>
 
@@ -606,6 +730,7 @@
             <option value="image-gen">🎨 AI 生图并点击右上角 [↓] 下载无损原图</option>
             <option value="image-bridge">🌉 MCP 图片桥接扩展与收件箱同步</option>
             <option value="region-align">🌐 IP 自动时区与区域对齐</option>
+            <option value="remote-auth">☁️ 远端账号云登录与同步</option>
             <option value="js-console">💻 JS 控制台代码运行器 (DevTools Console)</option>
             <option value="token-export">🔑 账号会话 AccessToken 一键批量导出</option>
             <option value="chat-broadcast">💬 多窗口群发文本并采集回复快照</option>
@@ -664,6 +789,7 @@
           <li><code>image-bridge</code>：统一管理并向目标浏览器环境注入/卸载 GPT Set Image Bridge 扩展，自动捕获页面生成图片投递至绑定 MCP 收件箱（<code>.chatgpt-image-inbox</code>），支持同步归档已捕获图片。</li>
           <li><code>js-console</code>：仿网页端 DevTools 控制台，在选定窗口实时运行任意表达式或 <code>async/await</code> JS 代码，捕获 <code>console.log/warn/error/table</code> 输出与返回值，内置 <code>$</code>、<code>$$</code>、<code>$x</code>、<code>$_</code>、<code>copy()</code>、<code>clear()</code>。</li>
           <li><code>token-export</code>：读取所选账号环境的 <code>/api/auth/session</code>，一键批量提取并导出 <code>accessToken</code>、账号邮箱与过期时间（自动生成 JSON 与 TXT 汇总文件）。</li>
+          <li><code>remote-auth</code>：连接远端账号 API 服务器，兼容拉取完整 Cookie 会话包或单条 <code>SessionToken</code> 写入本地隔离环境一键登录，并支持手动/关闭窗口时自动回传最新 Cookie。</li>
           <li><code>chat-broadcast</code>：向多个勾选编号窗口批量发送文本提问，等待回答稳定后提取回答文本摘要并保存窗口高清快照。</li>
           <li><code>prompt-pipeline</code>：支持用单独一行 <code>---</code> 分隔多步提示词，按顺序在目标窗口接力执行，最后一步自动触发原图下载。</li>
           <li><code>session-inspect</code>：批量巡检所选编号窗口的登录状态与页面连通性，采集实时窗口快照。</li>
@@ -730,6 +856,29 @@ return {
         <button type="button" class="secondary" id="reset-store-sources-btn">↺ 恢复官方默认源</button>
         <button type="button" class="secondary" id="cancel-plugin-sources">取消</button>
         <button type="button" class="primary" id="save-store-sources-btn">💾 保存并刷新商店</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 主界面快捷「远端登录」弹窗 -->
+  <dialog id="remote-login-dialog" style="width:min(760px,94vw);">
+    <form method="dialog">
+      <div class="dialog-title">
+        <h2>☁️ 远端账号快捷登录</h2>
+        <button type="button" class="icon" id="close-remote-login-dialog" aria-label="关闭">×</button>
+      </div>
+      <div class="remote-quick-toolbar">
+        <input type="search" id="remote-quick-search" placeholder="搜索远端账号名称、邮箱或备注…" aria-label="搜索远端账号" />
+        <select id="remote-quick-target-env" aria-label="选择写入目标环境">
+          <option value="">自动匹配已关联环境（未关联则新建隔离环境）</option>
+        </select>
+        <button type="button" class="secondary small" id="remote-quick-refresh-btn">🔄 刷新</button>
+        <button type="button" class="secondary small" id="remote-quick-open-settings-btn">⚙️ 配置插件</button>
+      </div>
+      <p id="remote-quick-status" class="hint" style="margin:6px 0 10px;">正在准备远端账号列表…</p>
+      <div id="remote-quick-list" class="remote-account-list remote-quick-list"></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" id="cancel-remote-login-dialog">关闭</button>
       </div>
     </form>
   </dialog>

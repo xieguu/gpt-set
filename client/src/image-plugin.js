@@ -78,6 +78,20 @@ const BUILTIN_PLUGINS = [
     autoEnhance: false,
   },
   {
+    id: 'remote-account-sync',
+    name: '远端账号云登录与同步',
+    icon: '☁️',
+    version: '1.0.0',
+    author: 'GPT Set 官方',
+    category: '账号工具',
+    type: 'remote-auth',
+    builtin: true,
+    installed: true,
+    description: '连接远端账号 API 服务器，兼容完整 Cookie 会话包与单 SessionToken 拉取注入隔离环境并一键打开登录，支持手动批量上传与关闭窗口时自动回传最新 Cookie。',
+    defaultPrompt: '',
+    autoEnhance: false,
+  },
+  {
     id: 'multi-chat-broadcast',
     name: '多窗口群发提问与回答采集',
     icon: '💬',
@@ -454,8 +468,11 @@ function normalizePluginDefinition(input, existing = {}) {
   if (!input || typeof input !== 'object') throw new Error('插件配置格式无效。');
   const name = String(input.name || existing.name || '').trim();
   if (!name || name.length > 80) throw new Error('插件名称必须为 1–80 个字符。');
-  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'js-console', 'token-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
+  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'token-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
   const type = allowedTypes.includes(input.type) ? input.type : (existing.type || 'image-gen');
+  const remoteConfig = (input.remoteConfig && typeof input.remoteConfig === 'object')
+    ? input.remoteConfig
+    : ((existing.remoteConfig && typeof existing.remoteConfig === 'object') ? existing.remoteConfig : undefined);
   return {
     id: String(existing.id || input.id || `custom-${randomUUID().slice(0, 8)}`).trim(),
     name,
@@ -472,6 +489,7 @@ function normalizePluginDefinition(input, existing = {}) {
     autoEnhance: input.autoEnhance !== undefined ? Boolean(input.autoEnhance) : Boolean(existing.autoEnhance),
     fromStore: input.fromStore !== undefined ? Boolean(input.fromStore) : Boolean(existing.fromStore),
     storeName: String(input.storeName || existing.storeName || '').trim().slice(0, 60),
+    ...(remoteConfig ? { remoteConfig } : {}),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -488,6 +506,7 @@ class ImagePluginManager {
     getMainWindow,
     getMcpManager,
     getRegionAlignManager,
+    getRemoteAuthManager,
     syncEnvironmentBridge,
   }) {
     this.app = app;
@@ -499,6 +518,7 @@ class ImagePluginManager {
     this.getMainWindow = getMainWindow;
     this.getMcpManager = typeof getMcpManager === 'function' ? getMcpManager : () => null;
     this.getRegionAlignManager = typeof getRegionAlignManager === 'function' ? getRegionAlignManager : () => null;
+    this.getRemoteAuthManager = typeof getRemoteAuthManager === 'function' ? getRemoteAuthManager : () => null;
     this.syncEnvironmentBridge = typeof syncEnvironmentBridge === 'function' ? syncEnvironmentBridge : null;
     this.configFile = path.join(app.getPath('userData'), 'plugin-config.json');
     this.pluginsDir = path.join(app.getPath('userData'), 'plugins');
@@ -522,6 +542,10 @@ class ImagePluginManager {
 
   isRegionAlignInstalled() {
     return this.plugins.some((item) => item.type === 'region-align' && item.installed);
+  }
+
+  isRemoteAuthInstalled() {
+    return this.plugins.some((item) => item.type === 'remote-auth' && item.installed);
   }
 
   async load() {
@@ -1770,6 +1794,18 @@ class ImagePluginManager {
       return record;
     }
 
+    if (pluginType === 'remote-auth') {
+      const remoteManager = this.getRemoteAuthManager();
+      if (!remoteManager) throw new Error('远端账号云登录管理器尚未初始化。');
+      const record = await remoteManager.runForEnvironment(env, envNumber, {
+        mode: mode === 'pull' ? 'pull' : 'push',
+        onStatus: report,
+      });
+      this.history.unshift(record);
+      this.history = this.history.slice(0, 24);
+      return record;
+    }
+
     if (pluginType === 'token-export') {
       const tokenInfo = await this.extractAccountSessionToken(env, envNumber, {
         mode,
@@ -2081,6 +2117,9 @@ class ImagePluginManager {
       plugin = await this.setPluginInstalled(plugin.id, true);
     }
     if (plugin?.type === 'region-align' && mode !== 'clear-override' && !plugin.installed) {
+      plugin = await this.setPluginInstalled(plugin.id, true);
+    }
+    if (plugin?.type === 'remote-auth' && !plugin.installed) {
       plugin = await this.setPluginInstalled(plugin.id, true);
     }
     if (downloadDir && String(downloadDir).trim()) {

@@ -1486,6 +1486,148 @@ input[type="checkbox"]:checked + .keep-switch-ui::after {
   white-space: nowrap;
 }
 
+/* ==================== 远端账号云登录与同步插件 ==================== */
+.remote-auth-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.remote-accounts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #24385c;
+  background: #0a1222;
+}
+
+.remote-account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+}
+
+.remote-quick-list {
+  max-height: 52vh;
+  margin-bottom: 8px;
+}
+
+.remote-account-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #223557;
+  background: #101b31;
+}
+
+.remote-account-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remote-account-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remote-account-title strong {
+  font-size: 13.5px;
+  color: #eef4ff;
+}
+
+.remote-account-meta {
+  font-size: 11.5px;
+  color: #93abc9;
+  line-height: 1.45;
+  word-break: break-all;
+}
+
+.remote-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.remote-empty-tip {
+  padding: 18px 12px;
+  text-align: center;
+  color: #8ba3c7;
+  font-size: 12.5px;
+  border: 1px dashed #263a5f;
+  border-radius: 8px;
+}
+
+.remote-direct-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.remote-quick-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.remote-quick-toolbar input[type="search"] {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+.remote-quick-toolbar select {
+  flex: 1 1 220px;
+  min-width: 200px;
+}
+
+.env-cloud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #12294a;
+  border: 1px solid #2a5794;
+  color: #86cbff;
+}
+
+.remote-accounts-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.remote-page-panel {
+  border-color: #254678;
+  background: linear-gradient(135deg, rgba(16, 33, 62, 0.96), rgba(11, 21, 40, 0.96));
+}
+
+.remote-index-badge {
+  background: #122c52;
+  border-color: #2c62ab;
+  color: #86cbff;
+}
+
+.remote-account-card {
+  border-color: #243d68;
+}
+
 @media (max-width: 1100px) {
   .region-toggle-grid {
     grid-template-columns: 1fr;
