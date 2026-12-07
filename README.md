@@ -140,10 +140,10 @@ npm test
 npm run dist:win
 ```
 
-产物位于 `client\dist\GPT-Set-0.3.0-win-x64.zip`。发布前可生成校验值：
+产物位于 `client\dist\GPT-Set-0.4.0-win-x64.zip`。发布前可生成校验值：
 
 ```powershell
-Get-FileHash .\client\dist\GPT-Set-0.3.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\client\dist\GPT-Set-0.4.0-win-x64.zip -Algorithm SHA256
 ```
 
 ## 项目结构 📁
