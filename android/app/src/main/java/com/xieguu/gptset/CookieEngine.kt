@@ -14,6 +14,16 @@ object CookieEngine {
     const val SESSION_TOKEN_COOKIE_NAME = "__Secure-next-auth.session-token"
     private const val CHUNK_SIZE = 3800
     private const val TTL_SECONDS = 30L * 24L * 60L * 60L
+    // Skip stale desktop Cloudflare clearance & anonymous logged-out cookies when injecting into Android WebView
+    private val SKIP_ON_INJECT_NAMES = setOf(
+        "cf_clearance",
+        "__cf_bm",
+        "_cfuvid",
+        "__cflb",
+        "cf_chl_rc_ni",
+        "oai-asli",
+        "oai-cbi",
+    )
 
     fun cleanRawSessionToken(raw: String): String {
         var token = raw.trim()
@@ -138,14 +148,15 @@ object CookieEngine {
         return "$scheme://$host${cookie.path}"
     }
 
-    fun cookieToSetHeader(cookie: CookieItem): String {
+    fun cookieToSetHeader(cookie: CookieItem, forceHostOnly: Boolean = false): String {
         val sb = StringBuilder()
         sb.append(cookie.name).append("=").append(cookie.value)
         sb.append("; Path=").append(cookie.path.ifBlank { "/" })
-        if (!cookie.hostOnly && cookie.domain.isNotBlank()) {
+        val isHostPrefix = cookie.name.startsWith("__Host-")
+        if (!forceHostOnly && !isHostPrefix && !cookie.hostOnly && cookie.domain.isNotBlank()) {
             sb.append("; Domain=").append(cookie.domain)
         }
-        if (cookie.secure) sb.append("; Secure")
+        if (cookie.secure || isHostPrefix || cookie.name.startsWith("__Secure-")) sb.append("; Secure")
         if (cookie.httpOnly) sb.append("; HttpOnly")
         when (cookie.sameSite.lowercase()) {
             "strict" -> sb.append("; SameSite=Strict")
@@ -178,21 +189,33 @@ object CookieEngine {
         clearExisting: Boolean = true,
     ): Int = withContext(Dispatchers.Main) {
         val (effectiveCookies, _) = mergeCredentials(cookies, sessionToken, baseUrl)
+        val filtered = effectiveCookies.filterNot { it.name.lowercase() in SKIP_ON_INJECT_NAMES }
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         if (clearExisting) {
             clearWebViewSession()
         }
         var count = 0
-        for (cookie in effectiveCookies) {
+        for (cookie in filtered) {
             val url = cookieToTargetUrl(cookie)
-            val header = cookieToSetHeader(cookie)
-            suspendCancellableCoroutine<Unit> { cont ->
-                cm.setCookie(url, header) {
-                    if (cont.isActive) cont.resume(Unit)
+            val header = cookieToSetHeader(cookie, forceHostOnly = false)
+            val accepted = suspendCancellableCoroutine<Boolean> { cont ->
+                cm.setCookie(url, header) { ok ->
+                    if (cont.isActive) cont.resume(ok)
                 }
             }
-            count += 1
+            if (accepted) {
+                count += 1
+            } else if (!cookie.hostOnly) {
+                // Retry host-only fallback if WebView rejected Domain= attribute
+                val fallbackHeader = cookieToSetHeader(cookie, forceHostOnly = true)
+                val retryOk = suspendCancellableCoroutine<Boolean> { cont ->
+                    cm.setCookie(url, fallbackHeader) { ok ->
+                        if (cont.isActive) cont.resume(ok)
+                    }
+                }
+                if (retryOk) count += 1
+            }
         }
         cm.flush()
         count
@@ -205,7 +228,6 @@ object CookieEngine {
         val cm = CookieManager.getInstance()
         cm.flush()
 
-        val priorByName = existingCookies.associateBy { it.name }
         val normalizedBase = baseUrl.ifBlank { "https://chatgpt.com/" }
         val baseHost = Uri.parse(normalizedBase).host?.lowercase().orEmpty().ifBlank { "chatgpt.com" }
 
@@ -214,7 +236,8 @@ object CookieEngine {
             "https://$baseHost/",
             "https://chatgpt.com/",
         )
-        val captured = linkedMapOf<String, CookieItem>()
+        // Key by (cleanDomain, name) so multi-domain cookies like oai-did on .chatgpt.com vs .openai.com never collide
+        val captured = linkedMapOf<Pair<String, String>, CookieItem>()
         val defaultExp = (System.currentTimeMillis() / 1000L + TTL_SECONDS).toDouble()
 
         for (probeUrl in urlsToInspect) {
@@ -229,14 +252,21 @@ object CookieEngine {
                 val value = trimmed.substring(eq + 1).trim()
                 if (name.isEmpty()) continue
 
-                val prior = priorByName[name]
+                // Prefer exact host/domain match from existingCookies so .openai.com never overwrites .chatgpt.com
+                val prior = existingCookies.firstOrNull { c ->
+                    c.name == name && c.domain.trimStart('.').lowercase() == host
+                } ?: existingCookies.firstOrNull { c ->
+                    c.name == name && host.endsWith("." + c.domain.trimStart('.').lowercase())
+                }
                 val isSecurePrefix = name.startsWith("__Secure-") || name.startsWith("__Host-")
                 val isAuthCookie = isSecurePrefix || name.contains("session", ignoreCase = true) || name == "cf_clearance"
-                captured[name] = CookieItem(
+                val resolvedDomain = prior?.domain ?: host
+                val key = resolvedDomain.trimStart('.').lowercase() to name
+                captured[key] = CookieItem(
                     name = name,
                     value = value,
-                    domain = prior?.domain ?: host,
-                    hostOnly = prior?.hostOnly ?: true,
+                    domain = resolvedDomain,
+                    hostOnly = prior?.hostOnly ?: !resolvedDomain.startsWith("."),
                     path = prior?.path ?: "/",
                     secure = prior?.secure ?: (probeUrl.startsWith("https://") || isSecurePrefix),
                     httpOnly = prior?.httpOnly ?: isAuthCookie,
@@ -247,10 +277,14 @@ object CookieEngine {
             }
         }
 
-        // Preserve any non-conflicting secondary domain cookies (e.g., auth.openai.com) from existing snapshot
+        // Preserve secondary auth domain cookies (e.g., auth.openai.com, .openai.com) cleanly under their own domain key
         for (old in existingCookies) {
-            if (!captured.containsKey(old.name) && old.domain.contains("openai.com", ignoreCase = true)) {
-                captured[old.name] = old
+            val oldCleanDomain = old.domain.trimStart('.').lowercase()
+            if (oldCleanDomain == "openai.com" || oldCleanDomain.endsWith(".openai.com")) {
+                val key = oldCleanDomain to old.name
+                if (!captured.containsKey(key)) {
+                    captured[key] = old
+                }
             }
         }
 

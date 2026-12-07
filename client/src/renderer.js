@@ -1101,11 +1101,7 @@ async function performEnvironmentAction(action, id) {
   try {
     if (action === 'open') {
       const result = await window.gptSet.open(id);
-      await Promise.all([
-      refreshEnvironments(),
-      refreshPluginState({ quiet: true }),
-      activePlugin?.type === 'remote-auth' ? refreshRemoteAccounts({ quiet: true }) : Promise.resolve(),
-    ]);
+      await Promise.all([refreshEnvironments(), refreshPluginState({ quiet: true })]);
       message(result?.loadError ? `「${env.name}」窗口已创建，但页面加载失败：${result.loadError}` : `已打开「${env.name}」独立窗口。`, Boolean(result?.loadError));
     } else if (action === 'push-remote') {
       if (!remoteAuthConfig?.configured) {
