@@ -33,6 +33,10 @@
 
 ## 快速开始 🚀
 
+### 使用 Android APK 客户端
+
+从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-android.apk` 安装到 Android 8.0+ 手机，配置远端账号服务器地址与 `API_TOKEN` 即可在移动端免密连接服务器账号并支持退出自动回传最新 Cookie。源码与本机构建说明见 [android/README.md](android/README.md)。
+
 ### 使用 Windows 免安装 ZIP 版
 
 从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-win-x64.zip`，解压到一个长期保留的普通目录（例如 `D:\Apps\GPT-Set`），双击运行目录内的 `GPT Set.exe`。
@@ -160,6 +164,7 @@ client/                          Electron 桌面客户端主程序
   src/renderer.js / index.html   多视图工作台前端界面与交互逻辑
 local-mcp-server/                Streamable HTTP 本地文件 MCP 服务
 remote-account-server/           零依赖 AES-256-GCM 加密远端账号 API 服务（支持直接运行或 Docker 部署）
+android/                         原生 Kotlin Android 客户端（本地/远端双标签、Cookie 免密登录、KeepChatGPT 增强）
 chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 设计说明.md                       架构设计文档
 ```
