@@ -249,361 +249,7 @@ const BIZ_PROMO_SCRIPT = `;(async () => {
   }
 })();`;
 
-const CODEX_AUTH_HELPER_SCRIPT = `;(async () => {
-  const CONFIG = {
-    autoDownload: true,    // 运行后自动触发下载 auth.json
-    autoCopy: true,        // 运行后自动复制 auth.json 内容到剪贴板
-    showPanel: true,       // 在页面右上角展示可视化悬浮面板（含实时倒计时与另存为按钮）
-    filename: 'auth.json'  // 导出的配置文件名（放置于 %USERPROFILE%\\\\.codex\\\\auth.json）
-  };
-
-  const log = function () {
-    console.log.apply(console, ['[codex-auth]'].concat([].slice.call(arguments)));
-  };
-  const warn = function () {
-    console.warn.apply(console, ['[codex-auth]'].concat([].slice.call(arguments)));
-  };
-
-  const base64UrlEncode = function (obj) {
-    const str = typeof obj === 'string' ? obj : JSON.stringify(obj);
-    const bytes = typeof TextEncoder === 'function'
-      ? new TextEncoder().encode(str)
-      : null;
-    let bin = '';
-    if (bytes) {
-      for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-    } else {
-      bin = unescape(encodeURIComponent(str));
-    }
-    return btoa(bin).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
-  };
-
-  const decodeJwtPayload = function (jwt) {
-    try {
-      const parts = String(jwt || '').split('.');
-      if (parts.length < 2) return null;
-      let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      while (b64.length % 4) b64 += '=';
-      const raw = atob(b64);
-      let utf8 = raw;
-      try {
-        utf8 = decodeURIComponent(
-          raw.split('').map(function (c) {
-            return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
-          }).join('')
-        );
-      } catch (_e) {}
-      return JSON.parse(utf8);
-    } catch (_e) {
-      return null;
-    }
-  };
-
-  const formatDate = function (d) {
-    if (!d || Number.isNaN(d.getTime())) return '长期有效';
-    const pad = function (n) { return String(n).padStart(2, '0'); };
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
-      + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
-  };
-
-  const formatCountdown = function (expiresDate) {
-    if (!expiresDate || Number.isNaN(expiresDate.getTime())) return '无限';
-    const diff = expiresDate.getTime() - Date.now();
-    if (diff <= 0) return '已过期';
-    const days = Math.floor(diff / 86400000);
-    const hours = Math.floor((diff % 86400000) / 3600000);
-    const minutes = Math.floor((diff % 3600000) / 60000);
-    const seconds = Math.floor((diff % 60000) / 1000);
-    let out = '';
-    if (days > 0) out += days + '天';
-    if (hours > 0 || days > 0) out += hours + '时';
-    out += minutes + '分' + seconds + '秒';
-    return out;
-  };
-
-  const copyText = async function (text) {
-    let ok = false;
-    try {
-      if (typeof copy === 'function') {
-        copy(text);
-        ok = true;
-      }
-    } catch (_e) {}
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (_e) {}
-    if (!ok && typeof document !== 'undefined' && document.createElement && document.body) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.cssText = 'position:fixed;opacity:0;left:-9999px;top:0';
-        document.body.appendChild(ta);
-        ta.select();
-        ok = Boolean(document.execCommand && document.execCommand('copy'));
-        ta.remove();
-      } catch (_e) {}
-    }
-    return ok;
-  };
-
-  const triggerDataDownload = function (jsonText, filename) {
-    if (typeof document === 'undefined' || !document.createElement || !document.body) return false;
-    const dataUrl = 'data:application/json;charset=utf-8,' + encodeURIComponent(jsonText);
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = filename || 'auth.json';
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () { a.remove(); }, 200);
-    return true;
-  };
-
-  const saveWithPickerOrDownload = async function (jsonText, filename) {
-    if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
-      try {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: filename || 'auth.json',
-          types: [{
-            description: 'Codex Auth JSON',
-            accept: { 'application/json': ['.json'] }
-          }]
-        });
-        const writable = await handle.createWritable();
-        await writable.write(jsonText);
-        await writable.close();
-        return 'saved-via-picker';
-      } catch (e) {
-        if (e && e.name === 'AbortError') return 'cancelled';
-      }
-    }
-    return triggerDataDownload(jsonText, filename) ? 'downloaded' : 'unsupported';
-  };
-
-  const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname.toLowerCase() : '';
-  if (host && !/(^|\\.)(chatgpt\\.com|chat\\.openai\\.com)$/i.test(host)) {
-    throw new Error('当前页面 (' + host + ') 不是 ChatGPT，请先在已登录的 https://chatgpt.com/ 窗口运行本脚本。');
-  }
-
-  log('正在读取当前窗口 /api/auth/session 登录会话…');
-  const resp = await fetch('/api/auth/session', {
-    method: 'GET',
-    credentials: 'include',
-    cache: 'no-store',
-    headers: {
-      'Accept': 'application/json',
-      'Cache-Control': 'no-cache',
-      'Pragma': 'no-cache'
-    }
-  });
-
-  if (resp.status === 401 || resp.status === 403) {
-    throw new Error('未检测到有效登录 (HTTP ' + resp.status + ')，请先在当前窗口登录 ChatGPT。');
-  }
-  if (!resp.ok) {
-    throw new Error('请求 /api/auth/session 异常，状态码: ' + resp.status);
-  }
-
-  const session = await resp.json();
-  if (!session || !session.accessToken) {
-    throw new Error('当前窗口未登录 ChatGPT（未获取到 accessToken），请先完成登录。');
-  }
-
-  const claims = decodeJwtPayload(session.accessToken) || {};
-  const authClaim = claims['https://api.openai.com/auth'] || {};
-  const profileClaim = claims['https://api.openai.com/profile'] || {};
-
-  const user = session.user || {};
-  const account = session.account || {};
-  const accountId = account.id || authClaim.chatgpt_account_id || '';
-  const planType = String(account.planType || authClaim.chatgpt_plan_type || 'free').toLowerCase();
-  const userId = user.id || authClaim.chatgpt_user_id || authClaim.user_id || claims.sub || '';
-  const email = user.email || profileClaim.email || '';
-  const userName = user.name || email || 'ChatGPT 用户';
-
-  const iat = Math.floor(Date.now() / 1000);
-  const parsedSessionExp = session.expires ? Math.floor(new Date(session.expires).getTime() / 1000) : 0;
-  const exp = (Number.isFinite(parsedSessionExp) && parsedSessionExp > 0)
-    ? parsedSessionExp
-    : (Number(claims.exp) > 0 ? Number(claims.exp) : (iat + 30 * 24 * 3600));
-  const expiresDate = new Date(exp * 1000);
-
-  const jwtHeader = { alg: 'none', typ: 'JWT', cpa_synthetic: true };
-  const jwtPayload = {
-    iat: iat,
-    exp: exp,
-    'https://api.openai.com/auth': {
-      chatgpt_account_id: accountId,
-      chatgpt_plan_type: planType,
-      chatgpt_user_id: userId,
-      user_id: userId
-    },
-    email: email
-  };
-
-  const syntheticIdToken = base64UrlEncode(jwtHeader) + '.' + base64UrlEncode(jwtPayload) + '.synthetic';
-  const authConfig = {
-    auth_mode: 'chatgpt',
-    OPENAI_API_KEY: null,
-    tokens: {
-      id_token: syntheticIdToken,
-      access_token: session.accessToken,
-      refresh_token: session.sessionToken || 'placeholder',
-      account_id: accountId
-    },
-    last_refresh: new Date().toISOString()
-  };
-
-  const authJsonString = JSON.stringify(authConfig, null, 2);
-
-  let copied = false;
-  if (CONFIG.autoCopy) {
-    copied = await copyText(authJsonString);
-  }
-
-  let downloaded = false;
-  if (CONFIG.autoDownload) {
-    downloaded = triggerDataDownload(authJsonString, CONFIG.filename);
-  }
-
-  if (CONFIG.showPanel && typeof document !== 'undefined' && document.createElement && document.body) {
-    try {
-      if (window.__codexAuthTimer) {
-        clearInterval(window.__codexAuthTimer);
-        window.__codexAuthTimer = null;
-      }
-      const oldPanel = document.getElementById('gpt-set-codex-auth-panel');
-      if (oldPanel) oldPanel.remove();
-
-      const panel = document.createElement('div');
-      panel.id = 'gpt-set-codex-auth-panel';
-      panel.style.cssText = [
-        'position:fixed', 'top:16px', 'right:16px', 'z-index:2147483647',
-        'width:340px', 'padding:16px', 'border-radius:14px',
-        'background:rgba(15,23,42,0.94)', 'backdrop-filter:blur(14px)',
-        'border:1px solid rgba(96,165,250,0.35)',
-        'box-shadow:0 18px 42px rgba(0,0,0,0.45)',
-        'color:#eaf2ff', 'font-family:system-ui,-apple-system,sans-serif',
-        'font-size:13px', 'line-height:1.5'
-      ].join(';');
-
-      const planUpper = planType.toUpperCase();
-      const badgeBg = (planUpper === 'PLUS' || planUpper === 'PRO' || planUpper === 'TEAM')
-        ? 'linear-gradient(135deg,#2563eb,#7c3aed)'
-        : 'rgba(148,163,184,0.25)';
-
-      const head = document.createElement('div');
-      head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:10px';
-      const title = document.createElement('strong');
-      title.textContent = '🔐 Codex 认证助手';
-      title.style.fontSize = '14px';
-
-      const rightWrap = document.createElement('div');
-      rightWrap.style.cssText = 'display:flex;align-items:center;gap:8px';
-      const badge = document.createElement('span');
-      badge.textContent = planUpper;
-      badge.style.cssText = 'padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;background:' + badgeBg;
-      const closeBtn = document.createElement('button');
-      closeBtn.textContent = '✕';
-      closeBtn.style.cssText = 'background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:14px;padding:2px 4px';
-      closeBtn.onclick = function () {
-        if (window.__codexAuthTimer) clearInterval(window.__codexAuthTimer);
-        panel.remove();
-      };
-      rightWrap.appendChild(badge);
-      rightWrap.appendChild(closeBtn);
-      head.appendChild(title);
-      head.appendChild(rightWrap);
-
-      const info = document.createElement('div');
-      info.style.cssText = 'background:rgba(30,41,59,0.75);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px';
-      const rowAccount = document.createElement('div');
-      rowAccount.textContent = '账号：' + (email || userName);
-      rowAccount.style.cssText = 'font-weight:600;color:#f8fafc;word-break:break-all';
-      const rowExp = document.createElement('div');
-      rowExp.textContent = '有效期至：' + formatDate(expiresDate);
-      rowExp.style.color = '#cbd5e1';
-      const rowTtl = document.createElement('div');
-      rowTtl.textContent = '剩余期限：' + formatCountdown(expiresDate);
-      rowTtl.style.color = '#4ade80';
-      const rowTip = document.createElement('div');
-      rowTip.textContent = '目标路径：%USERPROFILE%\\\\.codex\\\\auth.json';
-      rowTip.style.cssText = 'margin-top:6px;color:#93c5fd;font-family:monospace;font-size:11px;word-break:break-all';
-      info.appendChild(rowAccount);
-      info.appendChild(rowExp);
-      info.appendChild(rowTtl);
-      info.appendChild(rowTip);
-
-      const statusLine = document.createElement('div');
-      statusLine.style.cssText = 'font-size:12px;color:#86efac;margin-bottom:10px';
-      statusLine.textContent = (copied ? '✅ 已复制 auth.json 到剪贴板' : 'ℹ️ 已生成 auth.json')
-        + (downloaded ? ' · 已触发下载' : '');
-
-      const btnRow = document.createElement('div');
-      btnRow.style.cssText = 'display:flex;gap:8px';
-      const btnSave = document.createElement('button');
-      btnSave.textContent = '💾 另存为 auth.json';
-      btnSave.style.cssText = 'flex:1;padding:7px 10px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-weight:600;font-size:12px;cursor:pointer';
-      btnSave.onclick = async function () {
-        const res = await saveWithPickerOrDownload(authJsonString, CONFIG.filename);
-        if (res === 'saved-via-picker') statusLine.textContent = '🎉 auth.json 已保存到所选路径！';
-        else if (res === 'downloaded') statusLine.textContent = '📥 已重新触发 auth.json 下载！';
-      };
-
-      const btnCopy = document.createElement('button');
-      btnCopy.textContent = '📋 复制 JSON';
-      btnCopy.style.cssText = 'padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:rgba(30,41,59,0.9);color:#eaf2ff;font-weight:600;font-size:12px;cursor:pointer';
-      btnCopy.onclick = async function () {
-        const ok = await copyText(authJsonString);
-        statusLine.textContent = ok ? '📋 已复制最新 auth.json 到剪贴板！' : '❌ 复制失败，请从控制台复制返回值';
-      };
-
-      btnRow.appendChild(btnSave);
-      btnRow.appendChild(btnCopy);
-
-      panel.appendChild(head);
-      panel.appendChild(info);
-      panel.appendChild(statusLine);
-      panel.appendChild(btnRow);
-      document.body.appendChild(panel);
-
-      window.__codexAuthTimer = setInterval(function () {
-        if (!document.getElementById('gpt-set-codex-auth-panel')) {
-          clearInterval(window.__codexAuthTimer);
-          window.__codexAuthTimer = null;
-          return;
-        }
-        rowTtl.textContent = '剩余期限：' + formatCountdown(expiresDate);
-      }, 1000);
-    } catch (uiErr) {
-      warn('挂载悬浮面板跳过:', uiErr && uiErr.message ? uiErr.message : uiErr);
-    }
-  }
-
-  log('✅ 已生成 Codex auth.json | 账号:', email || userName, '| 套餐:', planType.toUpperCase(), '| 剩余:', formatCountdown(expiresDate));
-  if (copied) log('📋 auth.json 完整 JSON 已自动复制到剪贴板！');
-  if (downloaded) log('📥 已触发本地下载:', CONFIG.filename, '-> 请放置到 %USERPROFILE%\\\\.codex\\\\auth.json');
-
-  return {
-    ok: true,
-    email: email,
-    userName: userName,
-    planType: planType.toUpperCase(),
-    accountId: accountId,
-    expiresAt: formatDate(expiresDate),
-    remaining: formatCountdown(expiresDate),
-    copiedToClipboard: copied,
-    downloadTriggered: downloaded,
-    codexConfigPath: '%USERPROFILE%\\\\.codex\\\\auth.json',
-    auth: authConfig
-  };
-})();`;
-
 const CONSOLE_SNIPPETS = {
-  'codex-auth': CODEX_AUTH_HELPER_SCRIPT,
   'goto-url': 'const targetUrl = "https://www.baidu.com";\nconsole.log("正在跳转到自定义网址:", targetUrl);\ntypeof goto === "function" ? goto(targetUrl) : (setTimeout(() => { location.href = targetUrl; }, 50), `已触发跳转: ${targetUrl}`)',
   'biz-promo': BIZ_PROMO_SCRIPT,
   'page-info': "console.log('当前标题:', document.title);\n({\n  title: document.title,\n  url: location.href,\n  readyState: document.readyState,\n  messages: $$('[data-message-author-role]').length,\n  images: $$('img').length\n})",
@@ -805,7 +451,8 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   const isImageBridge = plugin.type === 'image-bridge';
   const isRegionAlign = plugin.type === 'region-align';
   const isRemoteAuth = plugin.type === 'remote-auth';
-  const isTokenExport = plugin.type === 'token-export';
+  const isCodexAuth = plugin.type === 'codex-auth-export';
+  const isTokenExport = plugin.type === 'token-export' || isCodexAuth;
   const isInspect = plugin.type === 'session-inspect' || plugin.type === 'custom-script';
   const isChat = plugin.type === 'chat-broadcast';
   const isPipeline = plugin.type === 'prompt-pipeline';
@@ -836,7 +483,9 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   }
 
   if (dirLabel) {
-    if (isTokenExport) {
+    if (isCodexAuth) {
+      dirLabel.textContent = '2. 导出文件保存目录（每个账号独立生成 codex-auth-*.json，不覆盖已有文件）';
+    } else if (isTokenExport) {
       dirLabel.textContent = '2. 导出文件保存目录（自动生成含 "accessToken" 的 JSON 与纯文本 TXT）';
     } else if (isImageBridge) {
       dirLabel.textContent = '2. 捕获图片同步归档目录（自动将选中环境 MCP 收件箱 .chatgpt-image-inbox 图片复制到此目录）';
@@ -859,11 +508,15 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
             ? '⬇ 批量从远端拉取更新选中已关联环境'
             : '⬇ 仅从选中窗口下载当前最新原图';
   }
-  if (copyAllTokensBtn) copyAllTokensBtn.hidden = !isTokenExport;
-  if (copyAllJsonBtn) copyAllJsonBtn.hidden = !isTokenExport;
+  if (copyAllTokensBtn) copyAllTokensBtn.hidden = !isTokenExport || isCodexAuth;
+  if (copyAllJsonBtn) {
+    copyAllJsonBtn.hidden = !isTokenExport;
+    copyAllJsonBtn.textContent = isCodexAuth ? '{ } 复制全部 Codex JSON' : '{ } 复制全部 JSON';
+  }
 
   if (promptLabel) {
-    if (isTokenExport) promptLabel.textContent = '3. 一键批量提取与导出（自动读取所选账号的 /api/auth/session 并保存文件）';
+    if (isCodexAuth) promptLabel.textContent = '3. 一键批量生成 Codex 认证文件（后台静默读取所选账号会话，无需逐个打开窗口）';
+    else if (isTokenExport) promptLabel.textContent = '3. 一键批量提取与导出（自动读取所选账号的 /api/auth/session 并保存文件）';
     else if (isImageBridge) promptLabel.textContent = '3. 图片桥接扩展注入与 MCP 收件箱同步（按所选环境启用/卸载扩展并拉取已捕获原图）';
     else if (isRegionAlign) promptLabel.textContent = '3. 批量检测出口 IP 并对齐时区（无需打开窗口即可通过环境代理识别时区，已打开窗口将实时热更新）';
     else if (isRemoteAuth) promptLabel.textContent = '3. 批量同步选中本地环境与远端服务器（可先上传登录好的本地环境，或批量拉取更新）';
@@ -874,7 +527,8 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   }
 
   if (runGenBtn) {
-    if (isTokenExport) runGenBtn.textContent = '🔑 一键导出选中账号的 accessToken';
+    if (isCodexAuth) runGenBtn.textContent = '🔐 一键生成选中账号的 Codex 认证文件';
+    else if (isTokenExport) runGenBtn.textContent = '🔑 一键导出选中账号的 accessToken';
     else if (isImageBridge) runGenBtn.textContent = '🌉 为选中环境启用桥接扩展并同步收件箱图片';
     else if (isRegionAlign) runGenBtn.textContent = '🌐 立即识别选中环境出口 IP 并对齐时区';
     else if (isRemoteAuth) runGenBtn.textContent = '☁️ 批量上传选中本地环境 Cookie 到远端';
@@ -956,7 +610,7 @@ function renderPluginWorkbench({ syncPrompt = false } = {}) {
                       ? (isOpen ? '🟢 已打开 · 可即时执行 JS' : '⚪ 未打开（运行时自动打开）')
                       : isOpen
                         ? '🟢 已打开窗口'
-                        : activePlugin?.type === 'token-export'
+                        : (activePlugin?.type === 'token-export' || activePlugin?.type === 'codex-auth-export')
                           ? '⚪ 未打开（优先静默提取）'
                           : '⚪ 未打开（执行时自动打开）'}
                 </div>
@@ -1090,6 +744,28 @@ function renderPluginGallery() {
             ${item.filePath ? `<button type="button" class="primary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">查看最新捕获图</button>` : ''}
             ${item.inboxDir ? `<button type="button" class="secondary small" data-gallery-action="open-file" data-path="${escapeHtml(item.inboxDir)}">打开收件箱目录</button>` : ''}
             ${item.filePath ? `<button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">归档文件夹</button>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'codex-auth-export') {
+      const srcLabel = item.source === 'open-window' ? '活动窗口' : item.source === 'partition-session' ? '静默提取' : '临时窗口';
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="plugin-badge">Codex 认证 · ${escapeHtml(item.planType || '')}</span>
+            <span class="plugin-tag">${escapeHtml(srcLabel)}</span>
+          </div>
+          <div class="gallery-meta">
+            <strong>#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div>账号：${escapeHtml(item.email || item.environmentName)}</div>
+            <div>过期：${escapeHtml(item.expires ? formatTime(item.expires) : '默认会话周期')}</div>
+            <div class="gallery-path" title="${escapeHtml(item.filePath)}">${escapeHtml(item.filePath)}</div>
+          </div>
+          <div class="gallery-actions token-actions">
+            <button type="button" class="primary small" data-gallery-action="copy-codex-json" data-record-id="${escapeHtml(item.id)}">复制 JSON</button>
+            <button type="button" class="secondary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">打开文件</button>
+            <button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">文件夹</button>
           </div>
         </article>
       `;
@@ -2520,7 +2196,9 @@ async function executePluginBatch(mode) {
         : `执行完成：成功 ${successCount} / 共 ${results.length} 个窗口`;
     }
     message(
-      response?.batchJsonPath
+      activePlugin?.type === 'codex-auth-export'
+        ? `✅ 已生成 ${successCount} 个账号的 Codex 认证文件，保存在：${response?.downloadDir || ''}`
+        : response?.batchJsonPath
         ? `✅ 已成功导出 ${successCount} 个账号的 accessToken！JSON 文件：${response.batchJsonPath}`
         : successCount === results.length
           ? `插件「${activePlugin?.name || ''}」已成功在 ${successCount} 个窗口完成执行并回传结果！`
@@ -2556,7 +2234,7 @@ document.querySelector('#plugin-run-generate')?.addEventListener('click', () => 
 });
 document.querySelector('#plugin-run-download-only')?.addEventListener('click', () => {
   const activePlugin = getActivePlugin();
-  const mode = activePlugin?.type === 'token-export'
+  const mode = (activePlugin?.type === 'token-export' || activePlugin?.type === 'codex-auth-export')
     ? 'silent'
     : activePlugin?.type === 'image-bridge'
       ? 'disable-bridge'
@@ -2609,6 +2287,39 @@ document.querySelector('#plugin-copy-all-tokens')?.addEventListener('click', asy
 });
 
 document.querySelector('#plugin-copy-all-json')?.addEventListener('click', async () => {
+  const activePlugin = getActivePlugin();
+  if (activePlugin?.type === 'codex-auth-export') {
+    const seen = new Set();
+    const codexItems = [];
+    for (const item of pluginGalleryItems) {
+      if (item?.ok && item.kind === 'codex-auth-export' && item.authConfig && !seen.has(item.environmentId)) {
+        seen.add(item.environmentId);
+        codexItems.push(item);
+      }
+    }
+    codexItems.sort((a, b) => (a.environmentIndex || 0) - (b.environmentIndex || 0));
+    if (!codexItems.length) {
+      return message('当前还没有已生成的 Codex 认证记录，请先点击「🔐 一键生成选中账号的 Codex 认证文件」。', true);
+    }
+    try {
+      const payload = codexItems.length === 1
+        ? codexItems[0].authConfig
+        : codexItems.map((item) => ({
+          index: item.environmentIndex,
+          name: item.environmentName,
+          email: item.email,
+          planType: item.planType,
+          filePath: item.filePath,
+          auth: item.authConfig,
+        }));
+      await copyText(JSON.stringify(payload, null, 2));
+      message(`✅ 已复制 ${codexItems.length} 个账号的 Codex 认证 JSON！`);
+    } catch (error) {
+      message(errorText(error), true);
+    }
+    return;
+  }
+
   const valid = latestValidTokenRecords();
   if (!valid.length) return message('当前还没有已提取的有效 accessToken，请先点击「🔑 一键导出选中账号的 accessToken」。', true);
   try {
@@ -2634,7 +2345,12 @@ if (pluginGallery) {
     const recordId = target.dataset.recordId;
     const action = target.dataset.galleryAction;
     try {
-      if (action === 'copy-token') {
+      if (action === 'copy-codex-json') {
+        const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
+        if (!rec?.authJson) throw new Error('未找到对应的 Codex 认证记录。');
+        await copyText(rec.authJson);
+        message(`✅ 已复制 #${rec.environmentIndex}「${rec.environmentName}」的 Codex 认证 JSON！`);
+      } else if (action === 'copy-token') {
         const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
         if (!rec?.accessToken) throw new Error('未找到对应的 accessToken 记录。');
         await copyText(rec.accessToken);

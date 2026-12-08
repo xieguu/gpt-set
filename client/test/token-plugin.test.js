@@ -317,30 +317,111 @@ test('js-console-runner evaluates expressions, multi-line async code, console lo
     assert.match(r4.results[0].resultText, /https:\/\/www\.baidu\.com/);
     assert.equal(loadedUrls.length, 1);
     assert.equal(loadedUrls[0], 'https://www.baidu.com');
+  } finally {
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
 
-    // 5. Codex Auth Helper pure-JS console script (from renderer.js) synthesizes Codex auth.json & copies to clipboard
-    const rendererSource = await fs.readFile(path.resolve(__dirname, '..', 'src', 'renderer.js'), 'utf8');
-    const scriptMatch = /const CODEX_AUTH_HELPER_SCRIPT = (`[\s\S]*?`);\r?\n\r?\nconst CONSOLE_SNIPPETS/.exec(rendererSource);
-    assert.ok(scriptMatch, 'CODEX_AUTH_HELPER_SCRIPT should exist in renderer.js');
-    const codexScript = vm.runInNewContext(scriptMatch[1]);
-    const r5 = await manager.runBatch({
-      pluginId: 'js-console-runner',
-      environmentIds: ['env-1'],
-      prompt: codexScript,
+test('codex-auth-exporter extracts silently without opening windows and writes unique non-overwriting Codex auth JSON files', async () => {
+  const codexPlugin = BUILTIN_PLUGINS.find((item) => item.id === 'codex-auth-exporter');
+  assert.ok(codexPlugin);
+  assert.equal(codexPlugin.type, 'codex-auth-export');
+  assert.equal(codexPlugin.installed, true);
+
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gpt-set-codex-export-test-'));
+  const userDataDir = path.join(tempRoot, 'userData');
+  const exportDir = path.join(tempRoot, 'exports');
+
+  const envs = [
+    { id: 'env-1', name: 'same@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-1', proxy: '' },
+    { id: 'env-2', name: 'same@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-2', proxy: '' },
+    { id: 'env-3', name: 'loggedout@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-3', proxy: '' },
+  ];
+
+  let openEnvironmentCalls = 0;
+  const mockSession = {
+    fromPartition(partition) {
+      if (partition === 'persist:gpt-env-1' || partition === 'persist:gpt-env-2') {
+        const suffix = partition.endsWith('1') ? '1' : '2';
+        return {
+          cookies: {
+            get: async () => [{ name: '__Secure-next-auth.session-token', value: `cookie-refresh-tok-${suffix}` }],
+          },
+          setProxy: async () => {},
+          fetch: async () => ({
+            ok: true,
+            json: async () => ({
+              user: { email: 'same@example.com', name: `User ${suffix}`, id: `uid-${suffix}` },
+              account: { id: `acct-${suffix}`, planType: suffix === '1' ? 'pro' : 'plus' },
+              expires: '2027-01-15T00:00:00.000Z',
+              accessToken: `eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1aWQt${suffix}In0.sig`,
+            }),
+          }),
+        };
+      }
+      return {
+        cookies: { get: async () => [] },
+        setProxy: async () => {},
+        fetch: async () => ({ ok: false, json: async () => ({}) }),
+      };
+    },
+  };
+
+  try {
+    const manager = new ImagePluginManager({
+      app: { getPath: (key) => (key === 'userData' ? userDataDir : exportDir) },
+      session: mockSession,
+      getEnvironments: () => envs,
+      getEnvironmentWindows: () => new Map(),
+      openEnvironment: async () => {
+        openEnvironmentCalls += 1;
+        return { opened: false };
+      },
+      getMainWindow: () => null,
     });
-    assert.equal(r5.results[0].isError, false);
-    const copiedAuth = JSON.parse(r5.results[0].copiedText);
-    assert.equal(copiedAuth.auth_mode, 'chatgpt');
-    assert.equal(copiedAuth.OPENAI_API_KEY, null);
-    assert.equal(copiedAuth.tokens.account_id, 'acct-codex-99');
-    assert.equal(copiedAuth.tokens.refresh_token, 'sess-refresh-tok-xyz');
-    assert.match(copiedAuth.tokens.id_token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.synthetic$/);
-    const [hdrB64, payB64] = copiedAuth.tokens.id_token.split('.');
-    const decodedHdr = JSON.parse(Buffer.from(hdrB64, 'base64url').toString('utf8'));
-    const decodedPay = JSON.parse(Buffer.from(payB64, 'base64url').toString('utf8'));
-    assert.equal(decodedHdr.cpa_synthetic, true);
-    assert.equal(decodedPay.email, 'codex@example.com');
-    assert.equal(decodedPay['https://api.openai.com/auth'].chatgpt_plan_type, 'pro');
+    await manager.load();
+
+    // First batch run across 3 environments (mode: silent / generate)
+    const batch1 = await manager.runBatch({
+      pluginId: 'codex-auth-exporter',
+      environmentIds: ['env-1', 'env-2', 'env-3'],
+      downloadDir: exportDir,
+      mode: 'silent',
+    });
+
+    assert.equal(openEnvironmentCalls, 0, 'Silent extraction must not open browser windows');
+    assert.equal(batch1.exportedCount, 2);
+    assert.equal(batch1.results[0].ok, true);
+    assert.equal(batch1.results[0].kind, 'codex-auth-export');
+    assert.equal(batch1.results[0].source, 'partition-session');
+    assert.equal(batch1.results[0].planType, 'PRO');
+    assert.equal(batch1.results[1].ok, true);
+    assert.equal(batch1.results[1].planType, 'PLUS');
+    assert.equal(batch1.results[2].ok, false);
+    assert.notEqual(batch1.results[0].filePath, batch1.results[1].filePath);
+
+    // Second immediate run MUST NOT overwrite batch1's files
+    const batch2 = await manager.runBatch({
+      pluginId: 'codex-auth-exporter',
+      environmentIds: ['env-1'],
+      downloadDir: exportDir,
+      mode: 'silent',
+    });
+    assert.equal(batch2.exportedCount, 1);
+    assert.notEqual(batch2.results[0].filePath, batch1.results[0].filePath);
+
+    const filesOnDisk = (await fs.readdir(exportDir)).filter((f) => f.endsWith('.json'));
+    assert.equal(filesOnDisk.length, 3, 'All 3 exported files must coexist without overwriting');
+
+    const savedAuth1 = JSON.parse(await fs.readFile(batch1.results[0].filePath, 'utf8'));
+    assert.equal(savedAuth1.auth_mode, 'chatgpt');
+    assert.equal(savedAuth1.OPENAI_API_KEY, null);
+    assert.equal(savedAuth1.tokens.account_id, 'acct-1');
+    assert.equal(savedAuth1.tokens.refresh_token, 'cookie-refresh-tok-1');
+    assert.match(savedAuth1.tokens.id_token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.synthetic$/);
+    const [hdrB64, payB64] = savedAuth1.tokens.id_token.split('.');
+    assert.equal(JSON.parse(Buffer.from(hdrB64, 'base64url').toString('utf8')).cpa_synthetic, true);
+    assert.equal(JSON.parse(Buffer.from(payB64, 'base64url').toString('utf8'))['https://api.openai.com/auth'].chatgpt_plan_type, 'pro');
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

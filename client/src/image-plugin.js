@@ -78,6 +78,20 @@ const BUILTIN_PLUGINS = [
     autoEnhance: false,
   },
   {
+    id: 'codex-auth-exporter',
+    name: 'Codex 认证配置一键批量导出',
+    icon: '🔐',
+    version: '1.0.0',
+    author: 'GPT Set 官方',
+    category: '账号工具',
+    type: 'codex-auth-export',
+    builtin: true,
+    installed: true,
+    description: '后台静默读取所选账号环境的 /api/auth/session 与会话凭证（无需逐个弹窗），按 Codex Auth Helper 规范合成 auth JSON 文件并独立输出至导出目录（绝不覆盖已有文件）。',
+    defaultPrompt: '',
+    autoEnhance: false,
+  },
+  {
     id: 'remote-account-sync',
     name: '远端账号云登录与同步',
     icon: '☁️',
@@ -212,6 +226,120 @@ function parseAuthSessionPayload(payload) {
 function formatCompactTimestamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+function decodeJwtPayloadSafe(jwt) {
+  try {
+    const parts = String(jwt || '').split('.');
+    if (parts.length < 2) return null;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function extractSessionTokenFromCookieList(cookies = []) {
+  if (!Array.isArray(cookies) || !cookies.length) return '';
+  const exact = cookies.find((c) => c && c.name === '__Secure-next-auth.session-token' && c.value);
+  if (exact) return String(exact.value).trim();
+  const chunks = cookies
+    .map((c) => {
+      const m = /^__Secure-next-auth\.session-token\.(\d+)$/.exec(String(c?.name || ''));
+      return m ? { idx: Number(m[1]), value: String(c.value || '') } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.idx - b.idx);
+  return chunks.length ? chunks.map((item) => item.value).join('').trim() : '';
+}
+
+function buildCodexAuthConfig(rawSession, { cookieSessionToken = '', nowMs = Date.now() } = {}) {
+  const parsed = parseAuthSessionPayload(rawSession);
+  if (!parsed) return null;
+
+  const claims = decodeJwtPayloadSafe(parsed.accessToken) || {};
+  const authClaim = claims['https://api.openai.com/auth'] || {};
+  const profileClaim = claims['https://api.openai.com/profile'] || {};
+  const account = (rawSession.account && typeof rawSession.account === 'object') ? rawSession.account : {};
+
+  const accountId = String(account.id || authClaim.chatgpt_account_id || '').trim();
+  const planType = String(account.planType || authClaim.chatgpt_plan_type || 'free').trim().toLowerCase() || 'free';
+  const userId = String(parsed.userId || authClaim.chatgpt_user_id || authClaim.user_id || claims.sub || '').trim();
+  const email = String(parsed.email || profileClaim.email || '').trim();
+  const userName = String(parsed.userName || email || '').trim();
+
+  const iat = Math.floor(nowMs / 1000);
+  const parsedExp = parsed.expires ? Math.floor(new Date(parsed.expires).getTime() / 1000) : 0;
+  const exp = (Number.isFinite(parsedExp) && parsedExp > 0)
+    ? parsedExp
+    : (Number(claims.exp) > 0 ? Number(claims.exp) : (iat + 30 * 24 * 3600));
+
+  const jwtHeader = { alg: 'none', typ: 'JWT', cpa_synthetic: true };
+  const jwtPayload = {
+    iat,
+    exp,
+    'https://api.openai.com/auth': {
+      chatgpt_account_id: accountId,
+      chatgpt_plan_type: planType,
+      chatgpt_user_id: userId,
+      user_id: userId,
+    },
+    email,
+  };
+
+  const b64Url = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  const syntheticIdToken = `${b64Url(jwtHeader)}.${b64Url(jwtPayload)}.synthetic`;
+  const refreshToken = String(rawSession.sessionToken || cookieSessionToken || '').trim() || 'placeholder';
+
+  const authConfig = {
+    auth_mode: 'chatgpt',
+    OPENAI_API_KEY: null,
+    tokens: {
+      id_token: syntheticIdToken,
+      access_token: parsed.accessToken,
+      refresh_token: refreshToken,
+      account_id: accountId,
+    },
+    last_refresh: new Date(nowMs).toISOString(),
+  };
+
+  return {
+    authConfig,
+    email,
+    userName,
+    userId,
+    accountId,
+    planType,
+    expires: parsed.expires || new Date(exp * 1000).toISOString(),
+    accessToken: parsed.accessToken,
+  };
+}
+
+async function writeUniqueUtf8File(dirPath, desiredName, content) {
+  await fs.mkdir(dirPath, { recursive: true });
+  const ext = path.extname(desiredName);
+  const stem = ext ? desiredName.slice(0, -ext.length) : desiredName;
+  for (let attempt = 0; attempt < 1000; attempt += 1) {
+    const candidateName = attempt === 0 ? `${stem}${ext}` : `${stem}-${attempt + 1}${ext}`;
+    const candidatePath = path.join(dirPath, candidateName);
+    try {
+      await fs.writeFile(candidatePath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return {
+        filePath: candidatePath,
+        fileName: candidateName,
+        fileSize: Buffer.byteLength(content, 'utf8'),
+      };
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+    }
+  }
+  const fallbackName = `${stem}-${randomUUID().slice(0, 8)}${ext}`;
+  const fallbackPath = path.join(dirPath, fallbackName);
+  await fs.writeFile(fallbackPath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  return {
+    filePath: fallbackPath,
+    fileName: fallbackName,
+    fileSize: Buffer.byteLength(content, 'utf8'),
+  };
 }
 
 function canParseAsyncBody(body) {
@@ -488,7 +616,7 @@ function normalizePluginDefinition(input, existing = {}) {
   if (!input || typeof input !== 'object') throw new Error('插件配置格式无效。');
   const name = String(input.name || existing.name || '').trim();
   if (!name || name.length > 80) throw new Error('插件名称必须为 1–80 个字符。');
-  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'token-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
+  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'token-export', 'codex-auth-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
   const type = allowedTypes.includes(input.type) ? input.type : (existing.type || 'image-gen');
   const remoteConfig = (input.remoteConfig && typeof input.remoteConfig === 'object')
     ? input.remoteConfig
@@ -785,9 +913,7 @@ class ImagePluginManager {
       const targetDir = pending?.downloadDir || this.downloadDir;
       const prefix = pending?.prefix ? `${pending.prefix}-` : '';
       const rawName = safeFileName(item.getFilename(), `chatgpt-${Date.now()}.png`);
-      const finalName = (!pending && rawName.toLowerCase() === 'auth.json')
-        ? 'auth.json'
-        : `${prefix}${Date.now()}-${rawName}`;
+      const finalName = `${prefix}${Date.now()}-${rawName}`;
       const savePath = path.join(targetDir, finalName);
 
       try {
@@ -1542,6 +1668,112 @@ class ImagePluginManager {
     throw new Error('未获取到有效 accessToken（账号可能未登录或会话已过期）。');
   }
 
+  async extractCodexAuthSession(env, envNumber, { mode = 'generate', onStatus = () => {} } = {}) {
+    const origin = new URL(env.baseUrl || 'https://chatgpt.com/').origin;
+    const sessionUrl = `${origin}/api/auth/session`;
+    const browserSession = this.session ? this.session.fromPartition(env.partition) : null;
+    const readCookieSessionToken = async () => {
+      if (!browserSession?.cookies?.get) return '';
+      const list = await browserSession.cookies.get({ url: origin }).catch(() => []);
+      return extractSessionTokenFromCookieList(list);
+    };
+
+    const fetchRawFromWindow = async (win) => {
+      const res = await this.evalInWindow(win, `
+        (async () => {
+          const response = await fetch('/api/auth/session', {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+          });
+          const text = await response.text();
+          let data = null;
+          try { data = JSON.parse(text); } catch {}
+          return { ok: response.ok, status: response.status, data };
+        })()
+      `, 12_000);
+      return res?.data || null;
+    };
+
+    const map = this.getEnvironmentWindows();
+    let wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
+    const wasAlreadyOpen = wins.length > 0;
+
+    if (wasAlreadyOpen) {
+      onStatus(`正在从已打开的 #${envNumber} 窗口读取会话…`);
+      try {
+        const raw = await fetchRawFromWindow(wins[0]);
+        const cookieSessionToken = await readCookieSessionToken();
+        const built = buildCodexAuthConfig(raw, { cookieSessionToken });
+        if (built) return { ...built, source: 'open-window' };
+      } catch {
+        // Fall through to silent partition fetch
+      }
+    }
+
+    if (browserSession) {
+      const cookies = await browserSession.cookies.get({ url: origin }).catch(() => []);
+      if (!cookies.length && !wasAlreadyOpen) {
+        throw new Error('该环境尚未登录（无会话 Cookie），请先打开窗口完成登录。');
+      }
+      const cookieSessionToken = extractSessionTokenFromCookieList(cookies);
+      if (typeof browserSession.setProxy === 'function') {
+        await browserSession.setProxy(env.proxy ? { proxyRules: env.proxy } : { mode: 'system' }).catch(() => {});
+      }
+      if (typeof browserSession.fetch === 'function') {
+        onStatus(`正在静默读取 #${envNumber} 会话接口 (/api/auth/session)…`);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome || '138.0.0.0'} Safari/537.36`;
+          const resp = await browserSession.fetch(sessionUrl, {
+            method: 'GET',
+            credentials: 'include',
+            headers: {
+              Accept: 'application/json',
+              Referer: `${origin}/`,
+              'User-Agent': ua,
+            },
+            signal: controller.signal,
+          });
+          if (resp.ok) {
+            const json = await resp.json().catch(() => null);
+            const built = buildCodexAuthConfig(json, { cookieSessionToken });
+            if (built) return { ...built, source: 'partition-session' };
+          }
+        } catch {
+          // Fall through to temp window refresh if allowed
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    }
+
+    if (!wasAlreadyOpen && mode !== 'silent' && typeof this.openEnvironment === 'function') {
+      onStatus(`正在通过临时窗口同步 #${envNumber} 登录态（完成后自动关闭）…`);
+      let tempWin = null;
+      try {
+        await this.openEnvironment(env.id);
+        wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
+        tempWin = wins[0] || null;
+        if (tempWin) {
+          await sleep(1500);
+          const raw = await fetchRawFromWindow(tempWin);
+          const cookieSessionToken = await readCookieSessionToken();
+          const built = buildCodexAuthConfig(raw, { cookieSessionToken });
+          if (built) return { ...built, source: 'window-refresh' };
+        }
+      } finally {
+        if (tempWin && !tempWin.isDestroyed()) {
+          tempWin.close();
+        }
+      }
+    }
+
+    throw new Error('未获取到有效登录会话（账号可能未登录或会话已过期）。');
+  }
+
   async extractSingleToken(environmentId, options = {}) {
     const allEnvs = this.getEnvironments();
     const idx = allEnvs.findIndex((e) => String(e.id) === String(environmentId));
@@ -1847,6 +2079,49 @@ class ImagePluginManager {
         mode: mode === 'pull' ? 'pull' : 'push',
         onStatus: report,
       });
+      this.history.unshift(record);
+      this.history = this.history.slice(0, 24);
+      return record;
+    }
+
+    if (pluginType === 'codex-auth-export') {
+      const codexInfo = await this.extractCodexAuthSession(env, envNumber, {
+        mode,
+        onStatus: report,
+      });
+      const displayAccount = codexInfo.email || env.name;
+      const stamp = formatCompactTimestamp();
+      const slug = safeFileName(displayAccount, `env-${envNumber}`).slice(0, 48);
+      const desiredFileName = `codex-auth-窗口${envNumber}-${slug}-${stamp}.json`;
+      const authJson = JSON.stringify(codexInfo.authConfig, null, 2);
+      const saved = await writeUniqueUtf8File(targetDir, desiredFileName, authJson);
+      const expiryLabel = codexInfo.expires ? codexInfo.expires.slice(0, 19).replace('T', ' ') : '未知';
+      report(`✅ 已生成 Codex 认证文件：${saved.fileName}（${displayAccount} · ${codexInfo.planType.toUpperCase()}）`);
+      const record = {
+        id: randomUUID(),
+        ok: true,
+        kind: 'codex-auth-export',
+        pluginId: plugin?.id || 'codex-auth-exporter',
+        pluginName: plugin?.name || 'Codex 认证配置一键批量导出',
+        environmentId: env.id,
+        environmentIndex: envNumber,
+        environmentName: env.name,
+        email: displayAccount,
+        userName: codexInfo.userName,
+        userId: codexInfo.userId,
+        accountId: codexInfo.accountId,
+        planType: codexInfo.planType.toUpperCase(),
+        expires: codexInfo.expires,
+        source: codexInfo.source,
+        authConfig: codexInfo.authConfig,
+        authJson,
+        tokenPreview: maskTokenPreview(codexInfo.accessToken),
+        filePath: saved.filePath,
+        fileName: saved.fileName,
+        fileSize: saved.fileSize,
+        prompt: `账号：${displayAccount} · 套餐：${codexInfo.planType.toUpperCase()} · 过期：${expiryLabel}`,
+        completedAt: new Date().toISOString(),
+      };
       this.history.unshift(record);
       this.history = this.history.slice(0, 24);
       return record;
@@ -2267,6 +2542,16 @@ class ImagePluginManager {
       };
     }
 
+    if (plugin?.type === 'codex-auth-export') {
+      const validItems = results.filter((item) => item.ok && item.authConfig);
+      return {
+        downloadDir: this.downloadDir,
+        exportedCount: validItems.length,
+        exportedFiles: validItems.map((item) => item.filePath).filter(Boolean),
+        results,
+      };
+    }
+
     return {
       downloadDir: this.downloadDir,
       results,
@@ -2281,6 +2566,8 @@ module.exports = {
   safeFileName,
   maskTokenPreview,
   parseAuthSessionPayload,
+  buildCodexAuthConfig,
+  writeUniqueUtf8File,
   compileConsoleUserCode,
   buildConsoleEvalWrapper,
 };

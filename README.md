@@ -74,6 +74,7 @@ npm start
 | **💻 JS 控制台运行器** | `js-console` | 仿 DevTools Console 交互面板，支持表达式自动求值、顶层 `await`、异步 IIFE、剪贴板 `copy()`、快捷代码片段、日志导出及一键弹出原生 DevTools |
 | **🌉 MCP 图片桥接扩展** | `image-bridge` | 统一管理各环境的 `GPT Set Image Bridge` 浏览器扩展启停，自动捕获生成图片投递至绑定 MCP 收件箱并支持同步归档 |
 | **🔑 账号 AccessToken 一键批量导出** | `token-export` | 优先通过后台会话静默读取 `/api/auth/session`，批量提取各账号 `accessToken`、邮箱与过期时间，自动生成 JSON 与 TXT |
+| **🔐 Codex 认证配置一键批量导出** | `codex-auth-export` | 基于 Codex Auth Helper 规范，后台静默读取所选账号会话与 Cookie（免弹窗），按账号独立生成不覆盖的 `codex-auth-*.json` 到导出目录 |
 | **☁️ 远端账号云登录与同步** | `remote-auth` | 连接远端账号 API 服务器（配套 `remote-account-server/`），兼容拉取完整 Cookie 会话包与单条 `SessionToken` 一键写入隔离环境并打开登录；支持主界面顶部 **「☁️ 远端登录」** 快捷弹窗及关闭窗口时自动回传最新 Cookie |
 | **💬 多窗口群发提问与回答采集** | `chat-broadcast` | 向多个环境同步下发同一提问，等待回答完成后采集文本与窗口快照进行横向对比 |
 | **📝 多步提示词接力生图工作流** | `prompt-pipeline` | 使用 `---` 分隔多步提示词按序接力执行，最后一步自动触发无损原图下载 |
