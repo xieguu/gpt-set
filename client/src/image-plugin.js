@@ -1,8 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const { PluginStoreManager } = require('./plugin-store');
+
+const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
+const CODEX_OAUTH_AUTHORIZE_URL = 'https://auth.openai.com/oauth/authorize';
+const CODEX_OAUTH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
+const CODEX_OAUTH_REDIRECT_URI = 'http://localhost:1455/auth/callback';
+const CODEX_OAUTH_SCOPE = 'openid profile email offline_access';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -81,13 +87,13 @@ const BUILTIN_PLUGINS = [
     id: 'codex-auth-exporter',
     name: 'Codex 认证配置一键批量导出',
     icon: '🔐',
-    version: '1.0.0',
+    version: '1.1.0',
     author: 'GPT Set 官方',
     category: '账号工具',
     type: 'codex-auth-export',
     builtin: true,
     installed: true,
-    description: '后台静默读取所选账号环境的 /api/auth/session 与会话凭证（无需逐个弹窗），按 Codex Auth Helper 规范合成 auth JSON 文件并独立输出至导出目录（绝不覆盖已有文件）。',
+    description: '基于 OpenAI 官方 Codex OAuth2 PKCE 流程获取真实 refresh_token (rt.1...) 与签名 id_token，按 CPA 标准平铺格式 (type: "codex") 独立生成 JSON 文件至保存目录（绝不覆盖已有文件）。',
     defaultPrompt: '',
     autoEnhance: false,
   },
@@ -252,54 +258,111 @@ function extractSessionTokenFromCookieList(cookies = []) {
   return chunks.length ? chunks.map((item) => item.value).join('').trim() : '';
 }
 
-function buildCodexAuthConfig(rawSession, { cookieSessionToken = '', nowMs = Date.now() } = {}) {
-  const parsed = parseAuthSessionPayload(rawSession);
-  if (!parsed) return null;
+function formatRfc3339Local(inputDate = new Date()) {
+  const d = inputDate instanceof Date ? inputDate : new Date(inputDate);
+  const pad = (n) => String(Math.trunc(Math.abs(n))).padStart(2, '0');
+  const offsetMin = -d.getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const offH = pad(Math.floor(Math.abs(offsetMin) / 60));
+  const offM = pad(Math.abs(offsetMin) % 60);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    + `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${offH}:${offM}`;
+}
 
-  const claims = decodeJwtPayloadSafe(parsed.accessToken) || {};
-  const authClaim = claims['https://api.openai.com/auth'] || {};
-  const profileClaim = claims['https://api.openai.com/profile'] || {};
-  const account = (rawSession.account && typeof rawSession.account === 'object') ? rawSession.account : {};
-
-  const accountId = String(account.id || authClaim.chatgpt_account_id || '').trim();
-  const planType = String(account.planType || authClaim.chatgpt_plan_type || 'free').trim().toLowerCase() || 'free';
-  const userId = String(parsed.userId || authClaim.chatgpt_user_id || authClaim.user_id || claims.sub || '').trim();
-  const email = String(parsed.email || profileClaim.email || '').trim();
-  const userName = String(parsed.userName || email || '').trim();
-
-  const iat = Math.floor(nowMs / 1000);
-  const parsedExp = parsed.expires ? Math.floor(new Date(parsed.expires).getTime() / 1000) : 0;
-  const exp = (Number.isFinite(parsedExp) && parsedExp > 0)
-    ? parsedExp
-    : (Number(claims.exp) > 0 ? Number(claims.exp) : (iat + 30 * 24 * 3600));
-
-  const jwtHeader = { alg: 'none', typ: 'JWT', cpa_synthetic: true };
-  const jwtPayload = {
-    iat,
-    exp,
-    'https://api.openai.com/auth': {
-      chatgpt_account_id: accountId,
-      chatgpt_plan_type: planType,
-      chatgpt_user_id: userId,
-      user_id: userId,
-    },
-    email,
+function createCodexPkceRequest() {
+  const codeVerifier = randomBytes(48).toString('base64url');
+  const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+  const state = randomBytes(24).toString('base64url');
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: CODEX_OAUTH_CLIENT_ID,
+    redirect_uri: CODEX_OAUTH_REDIRECT_URI,
+    scope: CODEX_OAUTH_SCOPE,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    id_token_add_organizations: 'true',
+    codex_cli_simplified_flow: 'true',
+    state,
+  });
+  return {
+    codeVerifier,
+    codeChallenge,
+    state,
+    authorizeUrl: `${CODEX_OAUTH_AUTHORIZE_URL}?${params.toString()}`,
   };
+}
 
-  const b64Url = (obj) => Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
-  const syntheticIdToken = `${b64Url(jwtHeader)}.${b64Url(jwtPayload)}.synthetic`;
-  const refreshToken = String(rawSession.sessionToken || cookieSessionToken || '').trim() || 'placeholder';
+function parseCodexOAuthCallbackUrl(rawUrl, expectedState = '') {
+  const text = String(rawUrl || '').trim();
+  if (!/^http:\/\/(?:localhost|127\.0\.0\.1):1455\/auth\/callback(?:\?|$)/i.test(text)) {
+    return null;
+  }
+  const parsed = new URL(text);
+  const oauthError = parsed.searchParams.get('error');
+  if (oauthError) {
+    const desc = parsed.searchParams.get('error_description') || oauthError;
+    throw new Error(`OpenAI OAuth 授权返回错误：${desc}`);
+  }
+  const returnedState = parsed.searchParams.get('state') || '';
+  if (expectedState && returnedState && returnedState !== expectedState) {
+    throw new Error('OpenAI OAuth state 校验不一致。');
+  }
+  const code = String(parsed.searchParams.get('code') || '').trim();
+  if (!code) {
+    throw new Error('OpenAI OAuth 回调缺少 authorization code。');
+  }
+  return { code, state: returnedState };
+}
+
+function buildCodexAuthConfig(oauthTokens, { nowMs = Date.now(), fallbackEmail = '' } = {}) {
+  if (!oauthTokens || typeof oauthTokens !== 'object') return null;
+  const accessToken = String(oauthTokens.access_token || oauthTokens.accessToken || '').trim();
+  const idToken = String(oauthTokens.id_token || oauthTokens.idToken || '').trim();
+  const refreshToken = String(oauthTokens.refresh_token || oauthTokens.refreshToken || '').trim();
+  if (!accessToken || !idToken || !refreshToken) return null;
+
+  const idClaims = decodeJwtPayloadSafe(idToken) || {};
+  const accessClaims = decodeJwtPayloadSafe(accessToken) || {};
+  const idAuth = idClaims['https://api.openai.com/auth'] || {};
+  const accessAuth = accessClaims['https://api.openai.com/auth'] || {};
+  const accessProfile = accessClaims['https://api.openai.com/profile'] || {};
+
+  const accountId = String(
+    idAuth.chatgpt_account_id || accessAuth.chatgpt_account_id || '',
+  ).trim();
+  const email = String(
+    idClaims.email || accessProfile.email || accessClaims.email || fallbackEmail || '',
+  ).trim();
+  const userName = String(
+    idClaims.name || accessProfile.name || email || '',
+  ).trim();
+  const userId = String(
+    idAuth.chatgpt_user_id || idAuth.user_id || accessAuth.chatgpt_user_id || accessAuth.user_id || '',
+  ).trim();
+  const planType = String(
+    idAuth.chatgpt_plan_type || accessAuth.chatgpt_plan_type || 'free',
+  ).trim().toLowerCase() || 'free';
+
+  const nowDate = new Date(nowMs);
+  const accessExpSec = Number(accessClaims.exp || 0);
+  const expiresInSec = Number(oauthTokens.expires_in || 0);
+  const expMs = accessExpSec > 0
+    ? accessExpSec * 1000
+    : (expiresInSec > 0 ? nowMs + expiresInSec * 1000 : nowMs + 10 * 24 * 3600 * 1000);
+  const expiredStr = formatRfc3339Local(new Date(expMs));
+  const lastRefreshStr = formatRfc3339Local(nowDate);
 
   const authConfig = {
-    auth_mode: 'chatgpt',
-    OPENAI_API_KEY: null,
-    tokens: {
-      id_token: syntheticIdToken,
-      access_token: parsed.accessToken,
-      refresh_token: refreshToken,
-      account_id: accountId,
-    },
-    last_refresh: new Date(nowMs).toISOString(),
+    access_token: accessToken,
+    account_id: accountId,
+    disabled: false,
+    email,
+    expired: expiredStr,
+    id_token: idToken,
+    last_refresh: lastRefreshStr,
+    plan_type: planType,
+    refresh_token: refreshToken,
+    type: 'codex',
   };
 
   return {
@@ -309,8 +372,9 @@ function buildCodexAuthConfig(rawSession, { cookieSessionToken = '', nowMs = Dat
     userId,
     accountId,
     planType,
-    expires: parsed.expires || new Date(exp * 1000).toISOString(),
-    accessToken: parsed.accessToken,
+    expires: expiredStr,
+    accessToken,
+    refreshToken,
   };
 }
 
@@ -645,6 +709,7 @@ function normalizePluginDefinition(input, existing = {}) {
 class ImagePluginManager {
   constructor({
     app,
+    BrowserWindow: ElectronBrowserWindow,
     projectRoot,
     storeFetch,
     session: electronSession,
@@ -658,6 +723,7 @@ class ImagePluginManager {
     syncEnvironmentBridge,
   }) {
     this.app = app;
+    this.BrowserWindow = ElectronBrowserWindow || null;
     this.projectRoot = projectRoot || path.resolve(__dirname, '..', '..');
     this.session = electronSession || null;
     this.getEnvironments = getEnvironments;
@@ -1668,110 +1734,233 @@ class ImagePluginManager {
     throw new Error('未获取到有效 accessToken（账号可能未登录或会话已过期）。');
   }
 
-  async extractCodexAuthSession(env, envNumber, { mode = 'generate', onStatus = () => {} } = {}) {
-    const origin = new URL(env.baseUrl || 'https://chatgpt.com/').origin;
-    const sessionUrl = `${origin}/api/auth/session`;
-    const browserSession = this.session ? this.session.fromPartition(env.partition) : null;
-    const readCookieSessionToken = async () => {
-      if (!browserSession?.cookies?.get) return '';
-      const list = await browserSession.cookies.get({ url: origin }).catch(() => []);
-      return extractSessionTokenFromCookieList(list);
-    };
+  async exchangeCodexAuthorizationCode(browserSession, code, codeVerifier, ua) {
+    const fetchImpl = (browserSession && typeof browserSession.fetch === 'function')
+      ? browserSession.fetch.bind(browserSession)
+      : globalThis.fetch;
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: CODEX_OAUTH_CLIENT_ID,
+      code,
+      redirect_uri: CODEX_OAUTH_REDIRECT_URI,
+      code_verifier: codeVerifier,
+    }).toString();
 
-    const fetchRawFromWindow = async (win) => {
-      const res = await this.evalInWindow(win, `
-        (async () => {
-          const response = await fetch('/api/auth/session', {
-            method: 'GET',
-            credentials: 'include',
-            cache: 'no-store',
-            headers: { Accept: 'application/json' },
-          });
-          const text = await response.text();
-          let data = null;
-          try { data = JSON.parse(text); } catch {}
-          return { ok: response.ok, status: response.status, data };
-        })()
-      `, 12_000);
-      return res?.data || null;
-    };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const resp = await fetchImpl(CODEX_OAUTH_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          'User-Agent': ua,
+        },
+        body,
+        signal: controller.signal,
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data?.access_token) {
+        const reason = data?.error_description || data?.error || `HTTP ${resp.status}`;
+        throw new Error(`换取 Codex OAuth Token 失败：${reason}`);
+      }
+      return data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
-    const map = this.getEnvironmentWindows();
-    let wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
-    const wasAlreadyOpen = wins.length > 0;
-
-    if (wasAlreadyOpen) {
-      onStatus(`正在从已打开的 #${envNumber} 窗口读取会话…`);
+  async trySilentHttpCodexAuthorize(browserSession, authorizeUrl, expectedState, ua) {
+    if (!browserSession || typeof browserSession.fetch !== 'function') return null;
+    let currentUrl = authorizeUrl;
+    for (let hop = 0; hop < 8; hop += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      let resp;
       try {
-        const raw = await fetchRawFromWindow(wins[0]);
-        const cookieSessionToken = await readCookieSessionToken();
-        const built = buildCodexAuthConfig(raw, { cookieSessionToken });
-        if (built) return { ...built, source: 'open-window' };
+        resp = await browserSession.fetch(currentUrl, {
+          method: 'GET',
+          credentials: 'include',
+          redirect: 'manual',
+          headers: {
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'User-Agent': ua,
+          },
+          signal: controller.signal,
+        });
       } catch {
-        // Fall through to silent partition fetch
-      }
-    }
-
-    if (browserSession) {
-      const cookies = await browserSession.cookies.get({ url: origin }).catch(() => []);
-      if (!cookies.length && !wasAlreadyOpen) {
-        throw new Error('该环境尚未登录（无会话 Cookie），请先打开窗口完成登录。');
-      }
-      const cookieSessionToken = extractSessionTokenFromCookieList(cookies);
-      if (typeof browserSession.setProxy === 'function') {
-        await browserSession.setProxy(env.proxy ? { proxyRules: env.proxy } : { mode: 'system' }).catch(() => {});
-      }
-      if (typeof browserSession.fetch === 'function') {
-        onStatus(`正在静默读取 #${envNumber} 会话接口 (/api/auth/session)…`);
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12_000);
-        try {
-          const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome || '138.0.0.0'} Safari/537.36`;
-          const resp = await browserSession.fetch(sessionUrl, {
-            method: 'GET',
-            credentials: 'include',
-            headers: {
-              Accept: 'application/json',
-              Referer: `${origin}/`,
-              'User-Agent': ua,
-            },
-            signal: controller.signal,
-          });
-          if (resp.ok) {
-            const json = await resp.json().catch(() => null);
-            const built = buildCodexAuthConfig(json, { cookieSessionToken });
-            if (built) return { ...built, source: 'partition-session' };
-          }
-        } catch {
-          // Fall through to temp window refresh if allowed
-        } finally {
-          clearTimeout(timer);
-        }
-      }
-    }
-
-    if (!wasAlreadyOpen && mode !== 'silent' && typeof this.openEnvironment === 'function') {
-      onStatus(`正在通过临时窗口同步 #${envNumber} 登录态（完成后自动关闭）…`);
-      let tempWin = null;
-      try {
-        await this.openEnvironment(env.id);
-        wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
-        tempWin = wins[0] || null;
-        if (tempWin) {
-          await sleep(1500);
-          const raw = await fetchRawFromWindow(tempWin);
-          const cookieSessionToken = await readCookieSessionToken();
-          const built = buildCodexAuthConfig(raw, { cookieSessionToken });
-          if (built) return { ...built, source: 'window-refresh' };
-        }
+        return null;
       } finally {
-        if (tempWin && !tempWin.isDestroyed()) {
-          tempWin.close();
-        }
+        clearTimeout(timer);
+      }
+
+      const locationHeader = resp?.headers?.get ? resp.headers.get('location') : '';
+      if (!locationHeader) return null;
+      const resolvedNext = new URL(locationHeader, currentUrl).toString();
+      const matched = parseCodexOAuthCallbackUrl(resolvedNext, expectedState);
+      if (matched) return matched.code;
+      if (resp.status >= 300 && resp.status < 400 && resolvedNext.startsWith('https://')) {
+        currentUrl = resolvedNext;
+      } else {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  async acquireCodexCodeViaWindow(env, envNumber, authorizeUrl, expectedState, { mode = 'generate', ua, onStatus = () => {} } = {}) {
+    const WindowCtor = this.BrowserWindow;
+    if (typeof WindowCtor !== 'function') return null;
+
+    let oauthWin = null;
+    let revealTimer = null;
+    let deadlineTimer = null;
+    let windowWasShown = false;
+
+    try {
+      const result = await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (err, val) => {
+          if (settled) return;
+          settled = true;
+          if (revealTimer) clearTimeout(revealTimer);
+          if (deadlineTimer) clearTimeout(deadlineTimer);
+          if (err) reject(err);
+          else resolve(val);
+        };
+
+        oauthWin = new WindowCtor({
+          width: 540,
+          height: 740,
+          show: false,
+          title: `GPT Set · Codex OAuth 授权 (#${envNumber} ${env.name})`,
+          webPreferences: {
+            partition: env.partition,
+            contextIsolation: true,
+            sandbox: true,
+            nodeIntegration: false,
+            webSecurity: true,
+          },
+        });
+        if (typeof oauthWin.removeMenu === 'function') oauthWin.removeMenu();
+        if (oauthWin.webContents?.setUserAgent) oauthWin.webContents.setUserAgent(ua);
+
+        const inspectCandidateUrl = (event, targetUrl) => {
+          let parsed = null;
+          try {
+            parsed = parseCodexOAuthCallbackUrl(targetUrl, expectedState);
+          } catch (cbErr) {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault();
+            finish(cbErr);
+            return true;
+          }
+          if (parsed) {
+            if (event && typeof event.preventDefault === 'function') event.preventDefault();
+            finish(null, { code: parsed.code, shown: windowWasShown });
+            return true;
+          }
+          return false;
+        };
+
+        oauthWin.webContents.on('will-redirect', (event, url) => inspectCandidateUrl(event, url));
+        oauthWin.webContents.on('will-navigate', (event, url) => inspectCandidateUrl(event, url));
+        oauthWin.webContents.on('did-fail-load', (_event, _code, _desc, validatedURL) => {
+          inspectCandidateUrl(null, validatedURL);
+        });
+        oauthWin.once('closed', () => {
+          finish(new Error('已关闭 Codex OAuth 授权窗口，未完成授权。'));
+        });
+
+        // Give hidden window 4.5s to complete silent SSO redirect without flashing on screen
+        revealTimer = setTimeout(() => {
+          if (settled || !oauthWin || oauthWin.isDestroyed()) return;
+          if (mode === 'silent') {
+            finish(new Error('该环境在 auth.openai.com 会话未激活（需交互授权），仅静默提取模式已跳过弹窗。'));
+            return;
+          }
+          windowWasShown = true;
+          onStatus(`等待在弹窗中完成 #${envNumber}「${env.name}」的 OpenAI Codex 登录确认（完成后自动关窗）…`);
+          oauthWin.show();
+          oauthWin.focus();
+        }, 4500);
+
+        const maxMs = mode === 'silent' ? 5500 : 150_000;
+        deadlineTimer = setTimeout(() => {
+          finish(new Error('等待 OpenAI Codex OAuth 授权回调超时。'));
+        }, maxMs);
+
+        oauthWin.loadURL(authorizeUrl).catch((err) => {
+          if (!settled) {
+            // Ignore ERR_ABORTED when callback navigation was prevented after capturing code
+            const msg = String(err?.message || '');
+            if (!/ERR_ABORTED/i.test(msg)) finish(err);
+          }
+        });
+      });
+
+      return result;
+    } finally {
+      if (revealTimer) clearTimeout(revealTimer);
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (oauthWin && !oauthWin.isDestroyed()) {
+        if (typeof oauthWin.destroy === 'function') oauthWin.destroy();
+        else oauthWin.close();
+      }
+    }
+  }
+
+  async extractCodexAuthSession(env, envNumber, { mode = 'generate', onStatus = () => {} } = {}) {
+    const browserSession = this.session ? this.session.fromPartition(env.partition) : null;
+    if (!browserSession) {
+      throw new Error('无法访问浏览器隔离分区会话。');
+    }
+
+    if (typeof browserSession.setProxy === 'function') {
+      await browserSession.setProxy(env.proxy ? { proxyRules: env.proxy } : { mode: 'system' }).catch(() => {});
+    }
+
+    const ua = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome || '138.0.0.0'} Safari/537.36`;
+    const pkce = createCodexPkceRequest();
+
+    onStatus(`正在为 #${envNumber}「${env.name}」静默请求 OpenAI Codex OAuth 凭证…`);
+    let authCode = await this.trySilentHttpCodexAuthorize(
+      browserSession,
+      pkce.authorizeUrl,
+      pkce.state,
+      ua,
+    );
+    let source = 'partition-session';
+
+    if (!authCode) {
+      const winResult = await this.acquireCodexCodeViaWindow(
+        env,
+        envNumber,
+        pkce.authorizeUrl,
+        pkce.state,
+        { mode, ua, onStatus },
+      );
+      if (winResult?.code) {
+        authCode = winResult.code;
+        source = winResult.shown ? 'window-oauth' : 'partition-session';
       }
     }
 
-    throw new Error('未获取到有效登录会话（账号可能未登录或会话已过期）。');
+    if (!authCode) {
+      throw new Error('未能获取 OpenAI Codex OAuth 授权码（请先在环境中登录账号，或使用标准模式完成一次授权）。');
+    }
+
+    onStatus(`正在为 #${envNumber}「${env.name}」换取 refresh_token (rt.1...) 与签名 id_token…`);
+    const tokenPayload = await this.exchangeCodexAuthorizationCode(
+      browserSession,
+      authCode,
+      pkce.codeVerifier,
+      ua,
+    );
+    const built = buildCodexAuthConfig(tokenPayload, { fallbackEmail: env.name });
+    if (!built) {
+      throw new Error('OpenAI OAuth Token 响应缺少完整的 access_token / id_token / refresh_token。');
+    }
+    return { ...built, source };
   }
 
   async extractSingleToken(environmentId, options = {}) {
@@ -2092,11 +2281,11 @@ class ImagePluginManager {
       const displayAccount = codexInfo.email || env.name;
       const stamp = formatCompactTimestamp();
       const slug = safeFileName(displayAccount, `env-${envNumber}`).slice(0, 48);
-      const desiredFileName = `codex-auth-窗口${envNumber}-${slug}-${stamp}.json`;
+      const desiredFileName = `codex-${slug}-窗口${envNumber}-${stamp}.json`;
       const authJson = JSON.stringify(codexInfo.authConfig, null, 2);
       const saved = await writeUniqueUtf8File(targetDir, desiredFileName, authJson);
-      const expiryLabel = codexInfo.expires ? codexInfo.expires.slice(0, 19).replace('T', ' ') : '未知';
-      report(`✅ 已生成 Codex 认证文件：${saved.fileName}（${displayAccount} · ${codexInfo.planType.toUpperCase()}）`);
+      const expiryLabel = codexInfo.expires || '未知';
+      report(`✅ 已生成 CPA Codex 认证文件：${saved.fileName}（${displayAccount} · ${codexInfo.planType.toUpperCase()}）`);
       const record = {
         id: randomUUID(),
         ok: true,
@@ -2115,7 +2304,7 @@ class ImagePluginManager {
         source: codexInfo.source,
         authConfig: codexInfo.authConfig,
         authJson,
-        tokenPreview: maskTokenPreview(codexInfo.accessToken),
+        tokenPreview: maskTokenPreview(codexInfo.refreshToken || codexInfo.accessToken),
         filePath: saved.filePath,
         fileName: saved.fileName,
         fileSize: saved.fileSize,
@@ -2566,6 +2755,9 @@ module.exports = {
   safeFileName,
   maskTokenPreview,
   parseAuthSessionPayload,
+  formatRfc3339Local,
+  createCodexPkceRequest,
+  parseCodexOAuthCallbackUrl,
   buildCodexAuthConfig,
   writeUniqueUtf8File,
   compileConsoleUserCode,

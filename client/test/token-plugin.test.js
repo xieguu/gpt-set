@@ -322,7 +322,8 @@ test('js-console-runner evaluates expressions, multi-line async code, console lo
   }
 });
 
-test('codex-auth-exporter extracts silently without opening windows and writes unique non-overwriting Codex auth JSON files', async () => {
+test('codex-auth-exporter runs PKCE OAuth silently without opening windows and writes CPA type="codex" JSON with rt.1 refresh_token', async () => {
+  const { createHash } = require('node:crypto');
   const codexPlugin = BUILTIN_PLUGINS.find((item) => item.id === 'codex-auth-exporter');
   assert.ok(codexPlugin);
   assert.equal(codexPlugin.type, 'codex-auth-export');
@@ -338,31 +339,95 @@ test('codex-auth-exporter extracts silently without opening windows and writes u
     { id: 'env-3', name: 'loggedout@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-3', proxy: '' },
   ];
 
+  const makeFakeJwt = (payloadObj) => {
+    const hdr = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const pay = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
+    return `${hdr}.${pay}.rs256sig`;
+  };
+
   let openEnvironmentCalls = 0;
+  const pendingChallenges = new Map();
+
   const mockSession = {
     fromPartition(partition) {
       if (partition === 'persist:gpt-env-1' || partition === 'persist:gpt-env-2') {
         const suffix = partition.endsWith('1') ? '1' : '2';
         return {
-          cookies: {
-            get: async () => [{ name: '__Secure-next-auth.session-token', value: `cookie-refresh-tok-${suffix}` }],
-          },
           setProxy: async () => {},
-          fetch: async () => ({
-            ok: true,
-            json: async () => ({
-              user: { email: 'same@example.com', name: `User ${suffix}`, id: `uid-${suffix}` },
-              account: { id: `acct-${suffix}`, planType: suffix === '1' ? 'pro' : 'plus' },
-              expires: '2027-01-15T00:00:00.000Z',
-              accessToken: `eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1aWQt${suffix}In0.sig`,
-            }),
-          }),
+          fetch: async (url, init = {}) => {
+            const parsed = new URL(url);
+            if (parsed.pathname === '/oauth/authorize') {
+              assert.equal(parsed.searchParams.get('client_id'), 'app_EMoamEEZ73f0CkXaXp7hrann');
+              assert.equal(parsed.searchParams.get('redirect_uri'), 'http://localhost:1455/auth/callback');
+              assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256');
+              const state = parsed.searchParams.get('state');
+              const challenge = parsed.searchParams.get('code_challenge');
+              const code = `authcode_${suffix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              pendingChallenges.set(code, challenge);
+              return {
+                status: 302,
+                ok: false,
+                headers: new Map([
+                  ['location', `http://localhost:1455/auth/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`],
+                ]),
+              };
+            }
+            if (parsed.pathname === '/oauth/token') {
+              const form = new URLSearchParams(init.body);
+              assert.equal(form.get('grant_type'), 'authorization_code');
+              assert.equal(form.get('client_id'), 'app_EMoamEEZ73f0CkXaXp7hrann');
+              const code = form.get('code');
+              const verifier = form.get('code_verifier');
+              const expectedChallenge = pendingChallenges.get(code);
+              assert.ok(expectedChallenge, 'Authorization code must match issued challenge');
+              assert.equal(createHash('sha256').update(verifier).digest('base64url'), expectedChallenge);
+
+              const nowSec = Math.floor(Date.now() / 1000);
+              const plan = suffix === '1' ? 'pro' : 'free';
+              return {
+                status: 200,
+                ok: true,
+                json: async () => ({
+                  access_token: makeFakeJwt({
+                    iat: nowSec,
+                    exp: nowSec + 864000,
+                    client_id: 'app_EMoamEEZ73f0CkXaXp7hrann',
+                    'https://api.openai.com/auth': {
+                      chatgpt_account_id: `fd9ba362-0000-0000-0000-00000000000${suffix}`,
+                      chatgpt_plan_type: plan,
+                      chatgpt_user_id: `user-${suffix}`,
+                      user_id: `user-${suffix}`,
+                    },
+                    'https://api.openai.com/profile': {
+                      email: 'same@example.com',
+                      name: `User ${suffix}`,
+                    },
+                  }),
+                  id_token: makeFakeJwt({
+                    iat: nowSec,
+                    exp: nowSec + 3600,
+                    email: 'same@example.com',
+                    name: `User ${suffix}`,
+                    aud: ['app_EMoamEEZ73f0CkXaXp7hrann'],
+                    'https://api.openai.com/auth': {
+                      chatgpt_account_id: `fd9ba362-0000-0000-0000-00000000000${suffix}`,
+                      chatgpt_plan_type: plan,
+                      chatgpt_user_id: `user-${suffix}`,
+                      user_id: `user-${suffix}`,
+                    },
+                  }),
+                  refresh_token: `rt.1.AAB_real_codex_oauth_refresh_token_${suffix}`,
+                  expires_in: 864000,
+                }),
+              };
+            }
+            return { status: 404, ok: false, json: async () => ({}) };
+          },
         };
       }
       return {
-        cookies: { get: async () => [] },
         setProxy: async () => {},
-        fetch: async () => ({ ok: false, json: async () => ({}) }),
+        fetch: async () => ({ status: 200, ok: true, headers: new Map() }),
       };
     },
   };
@@ -381,7 +446,7 @@ test('codex-auth-exporter extracts silently without opening windows and writes u
     });
     await manager.load();
 
-    // First batch run across 3 environments (mode: silent / generate)
+    // First batch run across 3 environments (mode: silent)
     const batch1 = await manager.runBatch({
       pluginId: 'codex-auth-exporter',
       environmentIds: ['env-1', 'env-2', 'env-3'],
@@ -389,14 +454,14 @@ test('codex-auth-exporter extracts silently without opening windows and writes u
       mode: 'silent',
     });
 
-    assert.equal(openEnvironmentCalls, 0, 'Silent extraction must not open browser windows');
+    assert.equal(openEnvironmentCalls, 0, 'Silent PKCE extraction must not open browser windows');
     assert.equal(batch1.exportedCount, 2);
     assert.equal(batch1.results[0].ok, true);
     assert.equal(batch1.results[0].kind, 'codex-auth-export');
     assert.equal(batch1.results[0].source, 'partition-session');
     assert.equal(batch1.results[0].planType, 'PRO');
     assert.equal(batch1.results[1].ok, true);
-    assert.equal(batch1.results[1].planType, 'PLUS');
+    assert.equal(batch1.results[1].planType, 'FREE');
     assert.equal(batch1.results[2].ok, false);
     assert.notEqual(batch1.results[0].filePath, batch1.results[1].filePath);
 
@@ -414,14 +479,26 @@ test('codex-auth-exporter extracts silently without opening windows and writes u
     assert.equal(filesOnDisk.length, 3, 'All 3 exported files must coexist without overwriting');
 
     const savedAuth1 = JSON.parse(await fs.readFile(batch1.results[0].filePath, 'utf8'));
-    assert.equal(savedAuth1.auth_mode, 'chatgpt');
-    assert.equal(savedAuth1.OPENAI_API_KEY, null);
-    assert.equal(savedAuth1.tokens.account_id, 'acct-1');
-    assert.equal(savedAuth1.tokens.refresh_token, 'cookie-refresh-tok-1');
-    assert.match(savedAuth1.tokens.id_token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.synthetic$/);
-    const [hdrB64, payB64] = savedAuth1.tokens.id_token.split('.');
-    assert.equal(JSON.parse(Buffer.from(hdrB64, 'base64url').toString('utf8')).cpa_synthetic, true);
-    assert.equal(JSON.parse(Buffer.from(payB64, 'base64url').toString('utf8'))['https://api.openai.com/auth'].chatgpt_plan_type, 'pro');
+    assert.deepEqual(Object.keys(savedAuth1), [
+      'access_token',
+      'account_id',
+      'disabled',
+      'email',
+      'expired',
+      'id_token',
+      'last_refresh',
+      'plan_type',
+      'refresh_token',
+      'type',
+    ]);
+    assert.equal(savedAuth1.type, 'codex');
+    assert.equal(savedAuth1.disabled, false);
+    assert.equal(savedAuth1.account_id, 'fd9ba362-0000-0000-0000-000000000001');
+    assert.equal(savedAuth1.email, 'same@example.com');
+    assert.equal(savedAuth1.plan_type, 'pro');
+    assert.equal(savedAuth1.refresh_token, 'rt.1.AAB_real_codex_oauth_refresh_token_1');
+    assert.match(savedAuth1.expired, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    assert.match(savedAuth1.last_refresh, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

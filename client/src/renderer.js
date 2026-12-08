@@ -749,17 +749,20 @@ function renderPluginGallery() {
       `;
     }
     if (item.kind === 'codex-auth-export') {
-      const srcLabel = item.source === 'open-window' ? '活动窗口' : item.source === 'partition-session' ? '静默提取' : '临时窗口';
+      const srcLabel = item.source === 'partition-session' ? '静默 OAuth' : 'OAuth 授权';
       return `
         <article class="gallery-card token-card">
           <div class="token-card-head">
-            <span class="plugin-badge">Codex 认证 · ${escapeHtml(item.planType || '')}</span>
+            <span class="plugin-badge">type: codex · ${escapeHtml(item.planType || 'FREE')}</span>
             <span class="plugin-tag">${escapeHtml(srcLabel)}</span>
           </div>
           <div class="gallery-meta">
             <strong>#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
             <div>账号：${escapeHtml(item.email || item.environmentName)}</div>
-            <div>过期：${escapeHtml(item.expires ? formatTime(item.expires) : '默认会话周期')}</div>
+            <div>过期：${escapeHtml(item.expires ? formatTime(item.expires) : '默认周期')}</div>
+            <div class="token-preview-box" title="已脱敏显示 refresh_token (rt.1...)，点击下方复制完整 CPA JSON">
+              <code>"refresh_token": "${escapeHtml(item.tokenPreview || 'rt.1.••••••')}"</code>
+            </div>
             <div class="gallery-path" title="${escapeHtml(item.filePath)}">${escapeHtml(item.filePath)}</div>
           </div>
           <div class="gallery-actions token-actions">

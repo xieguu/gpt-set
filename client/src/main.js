@@ -965,6 +965,7 @@ if (!hasSingleInstanceLock) {
   await loadEnvironments();
   imagePluginManager = new ImagePluginManager({
     app,
+    BrowserWindow,
     projectRoot: PROJECT_ROOT,
     session,
     getEnvironments: () => environments,
