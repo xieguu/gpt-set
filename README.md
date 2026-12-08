@@ -72,6 +72,7 @@ npm start
 | **🎨 多窗口 AI 批量生图与无损下载** | `image-gen` | 向所选窗口发送生图提示词，支持简短词防风控扩展，生成后自动下载无损原图至自定义目录并回传预览 |
 | **🌐 IP 自动时区与区域对齐** | `region-align` | 通过可自由配置的 IP 判断 API 并发识别各环境代理出口的国家、城市与精确 IANA 时区，在打开窗口及跨站跳转（如结账页）时通过 Chromium CDP `Emulation` 与 `Accept-Language` 原生对齐时区和语言 |
 | **💻 JS 控制台运行器** | `js-console` | 仿 DevTools Console 交互面板，支持表达式自动求值、顶层 `await`、异步 IIFE、剪贴板 `copy()`、快捷代码片段、日志导出及一键弹出原生 DevTools |
+| **🔗 OAuth 认证链接跳转与回调获取** | `oauth-callback` | 粘贴外部 OAuth 认证链接（支持多行批量），在所选账号隔离窗口完成登录授权后自动拦截输出完整 `localhost` 回调返回网址并一键复制 |
 | **🌉 MCP 图片桥接扩展** | `image-bridge` | 统一管理各环境的 `GPT Set Image Bridge` 浏览器扩展启停，自动捕获生成图片投递至绑定 MCP 收件箱并支持同步归档 |
 | **🔑 账号 AccessToken 一键批量导出** | `token-export` | 优先通过后台会话静默读取 `/api/auth/session`，批量提取各账号 `accessToken`、邮箱与过期时间，自动生成 JSON 与 TXT |
 | **🔐 Codex 认证配置一键批量导出** | `codex-auth-export` | 基于 Codex Auth Helper 规范，后台静默读取所选账号会话与 Cookie（免弹窗），按账号独立生成不覆盖的 `codex-auth-*.json` 到导出目录 |

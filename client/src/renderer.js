@@ -445,9 +445,11 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   const regionSection = document.querySelector('#workbench-region-section');
   const remoteAuthSection = document.querySelector('#workbench-remote-auth-section');
   const consoleSection = document.querySelector('#workbench-console-section');
+  const oauthSection = document.querySelector('#workbench-oauth-section');
   const gallerySection = document.querySelector('#workbench-gallery-section');
 
   const isJsConsole = plugin.type === 'js-console';
+  const isOAuthCallback = plugin.type === 'oauth-callback';
   const isImageBridge = plugin.type === 'image-bridge';
   const isRegionAlign = plugin.type === 'region-align';
   const isRemoteAuth = plugin.type === 'remote-auth';
@@ -459,9 +461,10 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
 
   if (openBridgeExtBtn) openBridgeExtBtn.hidden = !isImageBridge;
   if (consoleSection) consoleSection.hidden = !isJsConsole;
+  if (oauthSection) oauthSection.hidden = !isOAuthCallback;
   if (regionSection) regionSection.hidden = !isRegionAlign;
   if (remoteAuthSection) remoteAuthSection.hidden = !isRemoteAuth;
-  if (dirSection) dirSection.hidden = isJsConsole || isRegionAlign || isRemoteAuth;
+  if (dirSection) dirSection.hidden = isJsConsole || isOAuthCallback || isRegionAlign || isRemoteAuth;
   if (gallerySection) gallerySection.hidden = isJsConsole;
 
   if (isRegionAlign) {
@@ -470,6 +473,11 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   if (isRemoteAuth) {
     renderRemoteAuthForm();
     renderRemoteAccountLists();
+  }
+
+  if (isOAuthCallback) {
+    if (promptSection) promptSection.hidden = true;
+    return;
   }
 
   if (isJsConsole) {
@@ -744,6 +752,25 @@ function renderPluginGallery() {
             ${item.filePath ? `<button type="button" class="primary small" data-gallery-action="open-file" data-path="${escapeHtml(item.filePath)}">查看最新捕获图</button>` : ''}
             ${item.inboxDir ? `<button type="button" class="secondary small" data-gallery-action="open-file" data-path="${escapeHtml(item.inboxDir)}">打开收件箱目录</button>` : ''}
             ${item.filePath ? `<button type="button" class="secondary small" data-gallery-action="show-folder" data-path="${escapeHtml(item.filePath)}">归档文件夹</button>` : ''}
+          </div>
+        </article>
+      `;
+    }
+    if (item.kind === 'oauth-callback') {
+      return `
+        <article class="gallery-card token-card">
+          <div class="token-card-head">
+            <span class="plugin-badge">认证回调已捕获</span>
+            <span class="plugin-tag">${escapeHtml(formatTime(item.completedAt))}</span>
+          </div>
+          <div class="gallery-meta">
+            <strong>#${escapeHtml(item.environmentIndex)} ${escapeHtml(item.environmentName)}</strong>
+            <div class="token-preview-box" title="${escapeHtml(item.callbackUrl || '')}" style="word-break:break-all;max-height:76px;overflow-y:auto;">
+              <code>${escapeHtml(item.callbackUrl || '')}</code>
+            </div>
+          </div>
+          <div class="gallery-actions token-actions">
+            <button type="button" class="primary small" data-gallery-action="copy-oauth-callback" data-record-id="${escapeHtml(item.id)}">📋 复制返回网址</button>
           </div>
         </article>
       `;
@@ -1382,6 +1409,10 @@ if (window.gptSet.onOAuthCallbackCaptured) {
   window.gptSet.onOAuthCallbackCaptured((payload) => {
     const callbackUrl = String(payload?.callbackUrl || '').trim();
     if (!callbackUrl) return;
+    const callbackOutputBox = document.querySelector('#oauth-callback-output');
+    if (callbackOutputBox) {
+      callbackOutputBox.value = callbackUrl;
+    }
     lastConsoleReturnText = JSON.stringify(callbackUrl);
     consoleEntries.push({
       id: `oauth-cb-${Date.now()}`,
@@ -2255,6 +2286,116 @@ function latestValidTokenRecords() {
   return list.sort((a, b) => (a.environmentIndex || 0) - (b.environmentIndex || 0));
 }
 
+document.querySelector('#oauth-paste-input-btn')?.addEventListener('click', async () => {
+  const inputBox = document.querySelector('#oauth-authorize-input');
+  const outputBox = document.querySelector('#oauth-callback-output');
+  if (!inputBox) return;
+  try {
+    const clip = await navigator.clipboard.readText();
+    if (!clip || !clip.trim()) {
+      return message('当前剪贴板为空，请先复制认证跳转链接。', true);
+    }
+    inputBox.value = clip.trim();
+    if (outputBox) outputBox.value = '';
+    inputBox.focus();
+    message('📋 已从剪贴板填入认证跳转链接！');
+  } catch (error) {
+    inputBox.focus();
+    message('读取剪贴板失败，请在输入框按 Ctrl+V 粘贴。', true);
+  }
+});
+
+document.querySelector('#oauth-clear-input-btn')?.addEventListener('click', () => {
+  const inputBox = document.querySelector('#oauth-authorize-input');
+  const outputBox = document.querySelector('#oauth-callback-output');
+  if (inputBox) inputBox.value = '';
+  if (outputBox) outputBox.value = '';
+});
+
+document.querySelector('#oauth-copy-output-btn')?.addEventListener('click', async () => {
+  const outputBox = document.querySelector('#oauth-callback-output');
+  const val = String(outputBox?.value || '').trim();
+  if (!val) {
+    return message('输出框当前还没有认证返回网址，请先执行跳转认证。', true);
+  }
+  try {
+    await copyText(val);
+    message('📋 已复制认证返回网址到系统剪贴板！');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+});
+
+document.querySelector('#oauth-run-btn')?.addEventListener('click', async () => {
+  if (pluginRunning) return;
+  const targetIds = [...selectedPluginEnvIds];
+  if (!targetIds.length) {
+    return message('请先在上方勾选至少一个要执行认证的目标账号窗口（例如 #1）。', true);
+  }
+  const inputBox = document.querySelector('#oauth-authorize-input');
+  const outputBox = document.querySelector('#oauth-callback-output');
+  const closeWinOpt = document.querySelector('#oauth-close-window');
+  const autoCopyOpt = document.querySelector('#oauth-auto-copy');
+  const rawAuthUrls = String(inputBox?.value || '').trim();
+  if (!rawAuthUrls) {
+    inputBox?.focus();
+    return message('请先在输入框粘贴认证跳转网址（https://auth.openai.com/oauth/authorize?...）。', true);
+  }
+
+  const runBtn = document.querySelector('#oauth-run-btn');
+  const activePlugin = getActivePlugin();
+  pluginRunning = true;
+  if (runBtn) runBtn.disabled = true;
+  if (outputBox) outputBox.value = '';
+  pluginLiveProgress.clear();
+  renderPluginProgress();
+  if (pluginResultSummary) {
+    pluginResultSummary.textContent = `正在等待 ${targetIds.length} 个账号窗口完成认证跳转…`;
+  }
+
+  try {
+    const response = await window.gptSet.runPluginImageBatch({
+      pluginId: activePlugin?.id || 'oauth-callback-helper',
+      environmentIds: targetIds,
+      prompt: rawAuthUrls,
+      autoEnhance: autoCopyOpt ? autoCopyOpt.checked : true,
+      mode: (closeWinOpt && !closeWinOpt.checked) ? 'keep-window' : 'close-new-window',
+    });
+    const results = Array.isArray(response?.results) ? response.results : [];
+    const okItems = results.filter((r) => r.ok && r.callbackUrl);
+    const joinedUrls = okItems.map((r) => r.callbackUrl).join('\n');
+    if (outputBox && joinedUrls) {
+      outputBox.value = joinedUrls;
+      outputBox.focus();
+      outputBox.select();
+    }
+    if (joinedUrls && (autoCopyOpt ? autoCopyOpt.checked : true)) {
+      await copyText(joinedUrls).catch(() => {});
+    }
+    pluginGalleryItems = [...results, ...pluginGalleryItems].slice(0, 24);
+    renderPluginGallery();
+    await Promise.all([
+      refreshEnvironments(),
+      refreshPluginState({ quiet: true }),
+    ]);
+    if (pluginResultSummary) {
+      pluginResultSummary.textContent = `认证完成：成功获取 ${okItems.length} / ${results.length} 条返回网址`;
+    }
+    message(
+      okItems.length
+        ? `✅ 已成功获取 ${okItems.length} 条认证返回网址并输出到下方文本框${(autoCopyOpt ? autoCopyOpt.checked : true) ? '（已自动复制到剪贴板）' : ''}！`
+        : '未能获取到认证返回网址，请检查窗口是否已完成登录授权。',
+      okItems.length === 0,
+    );
+  } catch (error) {
+    if (pluginResultSummary) pluginResultSummary.textContent = '认证执行出错';
+    message(errorText(error), true);
+  } finally {
+    pluginRunning = false;
+    if (runBtn) runBtn.disabled = false;
+  }
+});
+
 document.querySelector('#plugin-run-generate')?.addEventListener('click', () => {
   const activePlugin = getActivePlugin();
   const mode = activePlugin?.type === 'remote-auth' ? 'push' : 'generate';
@@ -2373,7 +2514,12 @@ if (pluginGallery) {
     const recordId = target.dataset.recordId;
     const action = target.dataset.galleryAction;
     try {
-      if (action === 'copy-codex-json') {
+      if (action === 'copy-oauth-callback') {
+        const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
+        if (!rec?.callbackUrl) throw new Error('未找到对应的回调网址记录。');
+        await copyText(rec.callbackUrl);
+        message(`✅ 已复制 #${rec.environmentIndex}「${rec.environmentName}」的认证返回网址！`);
+      } else if (action === 'copy-codex-json') {
         const rec = pluginGalleryItems.find((r) => String(r.id) === String(recordId));
         if (!rec?.authJson) throw new Error('未找到对应的 Codex 认证记录。');
         await copyText(rec.authJson);

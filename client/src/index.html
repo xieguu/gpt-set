@@ -353,6 +353,41 @@
           </div>
         </div>
 
+        <!-- OAuth 认证跳转与回调返回网址获取专属面板 -->
+        <div class="workbench-section oauth-callback-section" id="workbench-oauth-section" hidden>
+          <div class="section-title-row">
+            <strong>2. 输入认证跳转网址（支持单条或多行对应多个勾选窗口）</strong>
+            <div class="quick-select-actions">
+              <button type="button" class="secondary small" id="oauth-paste-input-btn">📋 粘贴剪贴板链接</button>
+              <button type="button" class="secondary small" id="oauth-clear-input-btn">🧹 清空</button>
+            </div>
+          </div>
+          <textarea id="oauth-authorize-input" rows="3" spellcheck="false" placeholder="在此粘贴认证跳转链接，例如：https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&...&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback..."></textarea>
+
+          <div class="workbench-options" style="display:flex;gap:18px;flex-wrap:wrap;margin:8px 0 10px;">
+            <label class="check">
+              <input id="oauth-close-window" type="checkbox" checked />
+              拿到返回网址后自动关闭本次新打开的窗口
+            </label>
+            <label class="check">
+              <input id="oauth-auto-copy" type="checkbox" checked />
+              自动复制返回网址到系统剪贴板
+            </label>
+          </div>
+
+          <div class="workbench-actions" style="margin-bottom:14px;">
+            <button type="button" class="primary" id="oauth-run-btn">🚀 跳转认证并获取返回网址</button>
+          </div>
+
+          <div class="section-title-row">
+            <strong>3. 认证返回回调网址输出（可直接粘贴回 CPA / 认证后台）</strong>
+            <div class="quick-select-actions">
+              <button type="button" class="primary small" id="oauth-copy-output-btn">📋 复制返回网址</button>
+            </div>
+          </div>
+          <textarea id="oauth-callback-output" rows="3" readonly spellcheck="false" placeholder="完成登录授权跳转后，返回的 http://localhost:1455/auth/callback?code=...&state=... 完整网址将自动输出在此处…"></textarea>
+        </div>
+
         <div class="workbench-section" id="workbench-prompt-section">
           <strong id="workbench-prompt-label">3. 输入发送文本（生图提示词）</strong>
           <textarea id="plugin-prompt" rows="3" placeholder="输入要发送到选中窗口的文本…">生成图片：动漫美女</textarea>
@@ -740,6 +775,7 @@
             <option value="region-align">🌐 IP 自动时区与区域对齐</option>
             <option value="remote-auth">☁️ 远端账号云登录与同步</option>
             <option value="js-console">💻 JS 控制台代码运行器 (DevTools Console)</option>
+            <option value="oauth-callback">🔗 OAuth 认证链接跳转与回调获取</option>
             <option value="token-export">🔑 账号会话 AccessToken 一键批量导出</option>
             <option value="codex-auth-export">🔐 Codex 认证配置一键批量导出</option>
             <option value="chat-broadcast">💬 多窗口群发文本并采集回复快照</option>

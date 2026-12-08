@@ -552,7 +552,7 @@ function securePopupOptions(url, environment) {
   }
 }
 
-async function openEnvironment(id) {
+async function openEnvironment(id, options = {}) {
   let environment = findEnvironment(id);
   const existingOpenWindows = [...(environmentWindows.get(environment.id) || [])].filter((w) => !w.isDestroyed());
   if (!existingOpenWindows.length && environment.remoteAccountId && remoteAuthManager) {
@@ -619,11 +619,14 @@ async function openEnvironment(id) {
   environment.lastOpenedAt = new Date().toISOString();
   await persistEnvironments();
   let loadError = '';
+  const targetLoadUrl = options?.initialUrl ? normalizeUrl(options.initialUrl) : environment.baseUrl;
   try {
-    await win.loadURL(environment.baseUrl);
+    await win.loadURL(targetLoadUrl);
   } catch (error) {
-    loadError = `${error.code || 'LOAD_ERROR'}: ${error.message}`;
-    console.error(`环境「${environment.name}」加载失败:`, error);
+    if (error?.code !== 'ERR_ABORTED') {
+      loadError = `${error.code || 'LOAD_ERROR'}: ${error.message}`;
+      console.error(`环境「${environment.name}」加载失败:`, error);
+    }
   }
   return { opened: true, loadError };
 }

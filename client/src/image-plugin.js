@@ -84,6 +84,20 @@ const BUILTIN_PLUGINS = [
     autoEnhance: false,
   },
   {
+    id: 'oauth-callback-helper',
+    name: 'OAuth 认证链接跳转与回调获取',
+    icon: '🔗',
+    version: '1.0.0',
+    author: 'GPT Set 官方',
+    category: '账号工具',
+    type: 'oauth-callback',
+    builtin: true,
+    installed: true,
+    description: '粘贴 CPA / OpenAI OAuth 认证链接（支持单条或多行批量），在所选账号独立环境完成登录授权后，自动拦截并输出完整的 localhost 回调返回网址并一键复制。',
+    defaultPrompt: '',
+    autoEnhance: false,
+  },
+  {
     id: 'codex-auth-exporter',
     name: 'Codex 认证配置一键批量导出',
     icon: '🔐',
@@ -680,7 +694,7 @@ function normalizePluginDefinition(input, existing = {}) {
   if (!input || typeof input !== 'object') throw new Error('插件配置格式无效。');
   const name = String(input.name || existing.name || '').trim();
   if (!name || name.length > 80) throw new Error('插件名称必须为 1–80 个字符。');
-  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'token-export', 'codex-auth-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
+  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'oauth-callback', 'token-export', 'codex-auth-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
   const type = allowedTypes.includes(input.type) ? input.type : (existing.type || 'image-gen');
   const remoteConfig = (input.remoteConfig && typeof input.remoteConfig === 'object')
     ? input.remoteConfig
@@ -2067,6 +2081,111 @@ class ImagePluginManager {
       });
     };
 
+    if (pluginType === 'oauth-callback') {
+      const rawUrl = String(prompt || '').trim();
+      if (!rawUrl) {
+        throw new Error('请先粘贴要跳转的 OAuth 认证链接（例如 https://auth.openai.com/oauth/authorize?...）。');
+      }
+      let parsedTarget;
+      try {
+        parsedTarget = new URL(rawUrl);
+      } catch {
+        throw new Error('认证链接格式无效，请输入完整的 https:// 网址。');
+      }
+      if (!['https:', 'http:'].includes(parsedTarget.protocol)) {
+        throw new Error('认证链接必须使用 https:// 或 http:// 协议。');
+      }
+      const targetAuthUrl = parsedTarget.toString();
+      const closeAfterCapture = mode !== 'keep-window';
+
+      const map = this.getEnvironmentWindows();
+      let wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
+      const wasAlreadyOpen = wins.length > 0;
+
+      // Register callback waiter BEFORE navigation so fast silent redirects are never missed
+      let cancelClosedWatch = () => {};
+      const callbackWaitPromise = this.waitForEnvironmentCallbackUrl(env.id, 180_000);
+
+      if (!wasAlreadyOpen) {
+        report(`正在打开 #${envNumber}「${env.name}」认证窗口并跳转授权页…`);
+        await this.openEnvironment(env.id, { initialUrl: targetAuthUrl });
+        wins = [...(map.get(env.id) || [])].filter((w) => !w.isDestroyed());
+      } else {
+        const existingWin = wins[0];
+        if (typeof existingWin.isMinimized === 'function' && existingWin.isMinimized()) existingWin.restore();
+        if (typeof existingWin.show === 'function') existingWin.show();
+        if (typeof existingWin.focus === 'function') existingWin.focus();
+        report(`正在 #${envNumber}「${env.name}」窗口加载认证链接…`);
+        existingWin.loadURL(targetAuthUrl).catch((err) => {
+          const msg = String(err?.message || err || '');
+          if (!/ERR_ABORTED/i.test(msg)) {
+            console.warn(`环境「${env.name}」加载认证链接异常:`, msg);
+          }
+        });
+      }
+
+      const activeWin = wins[0];
+      if (!activeWin) {
+        throw new Error(`未能打开 #${envNumber}「${env.name}」认证窗口。`);
+      }
+
+      report(`⏳ 等待在 #${envNumber}「${env.name}」窗口完成认证以获取返回网址…`);
+      const closedPromise = new Promise((resolve) => {
+        if (typeof activeWin.once !== 'function') return;
+        const onClosed = () => {
+          // Wait briefly in case callback fired on the exact closing tick
+          const t = setTimeout(() => resolve('__WINDOW_CLOSED__'), 350);
+          cancelClosedWatch = () => clearTimeout(t);
+        };
+        activeWin.once('closed', onClosed);
+        cancelClosedWatch = () => {
+          if (typeof activeWin.removeListener === 'function') {
+            activeWin.removeListener('closed', onClosed);
+          }
+        };
+      });
+
+      let outcome = '';
+      try {
+        outcome = await Promise.race([callbackWaitPromise, closedPromise]);
+      } finally {
+        cancelClosedWatch();
+      }
+
+      if (!outcome || outcome === '__WINDOW_CLOSED__') {
+        this.oauthCallbackWaiters.delete(env.id);
+        throw new Error(outcome === '__WINDOW_CLOSED__'
+          ? '认证窗口已关闭，未获取到回调返回网址。'
+          : '等待 OAuth 认证回调超时（180 秒）。');
+      }
+
+      if (closeAfterCapture && !wasAlreadyOpen && !activeWin.isDestroyed() && typeof activeWin.close === 'function') {
+        setTimeout(() => {
+          if (!activeWin.isDestroyed()) activeWin.close();
+        }, 250);
+      }
+
+      report(`✅ 已捕获返回网址：${outcome.slice(0, 96)}${outcome.length > 96 ? '…' : ''}`);
+      const record = {
+        id: randomUUID(),
+        ok: true,
+        kind: 'oauth-callback',
+        pluginId: plugin?.id || 'oauth-callback-helper',
+        pluginName: plugin?.name || 'OAuth 认证链接跳转与回调获取',
+        environmentId: env.id,
+        environmentIndex: envNumber,
+        environmentName: env.name,
+        authorizeUrl: targetAuthUrl,
+        callbackUrl: outcome,
+        copiedText: autoEnhance ? outcome : '',
+        prompt: outcome,
+        completedAt: new Date().toISOString(),
+      };
+      this.history.unshift(record);
+      this.history = this.history.slice(0, 24);
+      return record;
+    }
+
     if (pluginType === 'js-console') {
       const rawCode = String(prompt ?? '').trim()
         || String(plugin?.customScript || plugin?.defaultPrompt || '').trim();
@@ -2747,12 +2866,23 @@ class ImagePluginManager {
       throw new Error('请至少选择一个目标窗口编号。');
     }
 
+    const oauthUrlLines = plugin?.type === 'oauth-callback'
+      ? String(prompt || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+      : [];
+
     const results = [];
-    for (const { env, envNumber } of targets) {
+    for (let tIdx = 0; tIdx < targets.length; tIdx += 1) {
+      const { env, envNumber } = targets[tIdx];
+      const perEnvPrompt = plugin?.type === 'oauth-callback'
+        ? (oauthUrlLines[tIdx] || oauthUrlLines[0] || '')
+        : prompt;
       try {
         const res = await this.runForEnvironment(env, envNumber, {
           plugin,
-          prompt,
+          prompt: perEnvPrompt,
           autoEnhance,
           downloadDir: this.downloadDir,
           mode,

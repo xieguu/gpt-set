@@ -518,3 +518,82 @@ test('codex-auth-exporter runs PKCE OAuth silently without opening windows and w
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('oauth-callback-helper opens authorize URLs per environment, outputs captured callback URLs, and closes temporary windows', async () => {
+  const oauthPlugin = BUILTIN_PLUGINS.find((item) => item.id === 'oauth-callback-helper');
+  assert.ok(oauthPlugin);
+  assert.equal(oauthPlugin.type, 'oauth-callback');
+  assert.equal(oauthPlugin.installed, true);
+
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gpt-set-oauth-cb-test-'));
+  const userDataDir = path.join(tempRoot, 'userData');
+  const exportDir = path.join(tempRoot, 'exports');
+
+  const envs = [
+    { id: 'env-a', name: 'acct-a@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-a' },
+    { id: 'env-b', name: 'acct-b@example.com', baseUrl: 'https://chatgpt.com/', partition: 'persist:gpt-env-b' },
+  ];
+  const winMap = new Map();
+  const openedInitialUrls = [];
+  const closedEnvIds = [];
+
+  let manager;
+  const openEnvironment = async (id, options = {}) => {
+    openedInitialUrls.push({ id, initialUrl: options.initialUrl });
+    let destroyed = false;
+    const win = {
+      isDestroyed: () => destroyed,
+      once: () => {},
+      removeListener: () => {},
+      close: () => {
+        destroyed = true;
+        closedEnvIds.push(id);
+      },
+    };
+    winMap.set(id, new Set([win]));
+    const parsedState = new URL(options.initialUrl).searchParams.get('state') || '';
+    setTimeout(() => {
+      manager.notifyCapturedCallbackUrl(id, `http://localhost:1455/auth/callback?code=code_for_${id}&state=${parsedState}`);
+    }, 15);
+    return { opened: true };
+  };
+
+  try {
+    manager = new ImagePluginManager({
+      app: { getPath: (key) => (key === 'userData' ? userDataDir : exportDir) },
+      getEnvironments: () => envs,
+      getEnvironmentWindows: () => winMap,
+      openEnvironment,
+      getMainWindow: () => null,
+    });
+    await manager.load();
+
+    const urlA = 'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&response_type=code&state=stateA';
+    const urlB = 'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&response_type=code&state=stateB';
+
+    const batch = await manager.runBatch({
+      pluginId: 'oauth-callback-helper',
+      environmentIds: ['env-a', 'env-b'],
+      prompt: `${urlA}\n${urlB}`,
+      autoEnhance: true,
+      mode: 'close-new-window',
+    });
+
+    assert.equal(batch.results.length, 2);
+    assert.equal(batch.results[0].ok, true);
+    assert.equal(batch.results[0].kind, 'oauth-callback');
+    assert.equal(batch.results[0].callbackUrl, 'http://localhost:1455/auth/callback?code=code_for_env-a&state=stateA');
+    assert.equal(batch.results[0].copiedText, 'http://localhost:1455/auth/callback?code=code_for_env-a&state=stateA');
+    assert.equal(batch.results[1].ok, true);
+    assert.equal(batch.results[1].callbackUrl, 'http://localhost:1455/auth/callback?code=code_for_env-b&state=stateB');
+    assert.deepEqual(openedInitialUrls, [
+      { id: 'env-a', initialUrl: urlA },
+      { id: 'env-b', initialUrl: urlB },
+    ]);
+
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    assert.deepEqual(closedEnvIds, ['env-a', 'env-b']);
+  } finally {
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});
