@@ -23,6 +23,44 @@ const DEFAULT_REMOTE_AUTH_CONFIG = Object.freeze({
 const SESSION_TOKEN_COOKIE_NAME = '__Secure-next-auth.session-token';
 const SESSION_TOKEN_CHUNK_SIZE = 3800;
 const SESSION_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+const IP_BOUND_CF_COOKIE_NAMES = new Set([
+  'cf_clearance',
+  '__cf_bm',
+  '_cfuvid',
+  '__cflb',
+  'cf_chl_rc_ni',
+]);
+
+function isSessionTokenCookieName(name) {
+  const n = String(name || '');
+  return n === SESSION_TOKEN_COOKIE_NAME || /^__Secure-next-auth\.session-token\.\d+$/.test(n);
+}
+
+function isCookieExpired(cookie, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!cookie || cookie.session) return false;
+  const exp = Number(cookie.expirationDate);
+  return Number.isFinite(exp) && exp > 0 && exp <= nowSeconds;
+}
+
+function cleanCookieDomain(domain) {
+  return String(domain || '').trim().replace(/^\./, '').toLowerCase();
+}
+
+function isPreservableAuthOrDeviceCookie(cookie) {
+  if (!cookie || !cookie.name) return false;
+  if (isSessionTokenCookieName(cookie.name)) return false;
+  const nameLower = String(cookie.name).toLowerCase();
+  if (IP_BOUND_CF_COOKIE_NAMES.has(nameLower)) return true;
+  if (nameLower === 'oai-did' || nameLower === 'oai-sc' || nameLower === '_puid') return true;
+  const host = cleanCookieDomain(cookie.domain);
+  return host === 'openai.com' || host.endsWith('.openai.com');
+}
+
+function cookieRemovalUrl(cookie) {
+  const host = cleanCookieDomain(cookie.domain) || 'chatgpt.com';
+  const cookiePath = String(cookie.path || '/').startsWith('/') ? String(cookie.path || '/') : '/';
+  return `${cookie.secure ? 'https' : 'http'}://${host}${cookiePath}`;
+}
 
 function stripBom(text) {
   return String(text || '').replace(/^\uFEFF/, '');
@@ -295,6 +333,13 @@ class RemoteAuthManager {
     this.cachedAccounts = [];
     this.lastFetchedAt = '';
     this.autoPushInFlight = new Set();
+    this.inFlightSyncPromises = new Set();
+    this.syncingBeforeOpen = new Set();
+    this.watchedPartitions = new Set();
+    this.rotationTimers = new Map();
+    this.suppressCookieWatch = new Set();
+    this.envAuthStates = new Map();
+    this.lastKnownSessionTokens = new Map();
   }
 
   async load() {
@@ -393,7 +438,7 @@ class RemoteAuthManager {
     return headers;
   }
 
-  async requestJson(endpointPath, { method = 'GET', body, overrideConfig } = {}) {
+  async requestJson(endpointPath, { method = 'GET', body, overrideConfig, timeoutMs } = {}) {
     if (!overrideConfig) {
       await this.reloadIfChangedOnDisk();
     }
@@ -401,9 +446,12 @@ class RemoteAuthManager {
     if (!cfg.serverUrl) {
       throw new Error('尚未配置远端账号 API 服务器地址，请先在「插件市场 → 远端账号云登录与同步」中配置。');
     }
+    const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : (cfg.timeoutMs || 10000);
     const url = `${cfg.serverUrl}${endpointPath.startsWith('/') ? endpointPath : `/${endpointPath}`}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), cfg.timeoutMs || 10000);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeoutMs);
     const headers = this.buildHeaders(cfg, body !== undefined ? { 'Content-Type': 'application/json' } : {});
 
     try {
@@ -492,20 +540,130 @@ class RemoteAuthManager {
     };
   }
 
-  async injectCookiesToEnvironment(environment, cookies, { clearBeforeInject = true } = {}) {
+  async setCookieWithFallback(browserSession, cookie) {
+    const details = cookieToSetDetails(cookie);
+    try {
+      await browserSession.cookies.set(details);
+      return true;
+    } catch (firstError) {
+      if (details.domain) {
+        const hostOnlyRetry = { ...details };
+        delete hostOnlyRetry.domain;
+        try {
+          await browserSession.cookies.set(hostOnlyRetry);
+          return true;
+        } catch {
+          // Fall through
+        }
+      }
+      if (isSessionTokenCookieName(cookie.name)) {
+        throw firstError;
+      }
+      return false;
+    }
+  }
+
+  async injectCookiesToEnvironment(environment, cookies, { clearBeforeInject = true, replaceAll = false } = {}) {
     const browserSession = this.session.fromPartition(environment.partition);
-    if (clearBeforeInject) {
-      await browserSession.clearStorageData({ storages: ['cookies'] });
+    const nowSec = Math.floor(Date.now() / 1000);
+    this.suppressCookieWatch.add(environment.partition);
+
+    try {
+      const existingRaw = await browserSession.cookies.get({}).catch(() => []);
+      const existingValid = [];
+      for (const raw of existingRaw) {
+        try {
+          const serialized = serializeCookie(raw);
+          if (!isCookieExpired(serialized, nowSec)) existingValid.push(serialized);
+        } catch {
+          // Ignore malformed existing cookies
+        }
+      }
+
+      const validIncoming = cookies.filter((c) => !isCookieExpired(c, nowSec));
+      const effectiveIncoming = validIncoming.length ? validIncoming : cookies;
+      const incomingHasSessionToken = hasSessionTokenCookie(effectiveIncoming);
+
+      const localCfByKey = new Map(
+        existingValid
+          .filter((c) => IP_BOUND_CF_COOKIE_NAMES.has(String(c.name).toLowerCase()))
+          .map((c) => [`${cleanCookieDomain(c.domain)}|${String(c.name).toLowerCase()}`, c.value]),
+      );
+      const filteredIncoming = effectiveIncoming.filter((c) => {
+        const key = `${cleanCookieDomain(c.domain)}|${String(c.name).toLowerCase()}`;
+        if (IP_BOUND_CF_COOKIE_NAMES.has(String(c.name).toLowerCase()) && localCfByKey.has(key)) {
+          return localCfByKey.get(key) === c.value;
+        }
+        return true;
+      });
+
+      const incomingKeys = new Set(
+        filteredIncoming.map((c) => `${cleanCookieDomain(c.domain)}|${String(c.name).toLowerCase()}`),
+      );
+
+      let count = 0;
+      try {
+        if (!existingValid.length || replaceAll) {
+          if (clearBeforeInject) {
+            await browserSession.clearStorageData({ storages: ['cookies'] });
+          }
+          for (const cookie of filteredIncoming) {
+            if (await this.setCookieWithFallback(browserSession, cookie)) count += 1;
+          }
+        } else if (typeof browserSession.cookies.remove === 'function') {
+          // Non-destructive smart merge: remove stale session-token chunks without wiping local oai-did / CF / auth.openai.com
+          if (incomingHasSessionToken) {
+            for (const old of existingRaw) {
+              if (isSessionTokenCookieName(old?.name)) {
+                await browserSession.cookies.remove(cookieRemovalUrl(old), old.name).catch(() => {});
+              }
+            }
+          }
+          for (const cookie of filteredIncoming) {
+            if (await this.setCookieWithFallback(browserSession, cookie)) count += 1;
+          }
+        } else {
+          // Fallback for mock sessions without cookies.remove
+          const preserved = existingValid.filter((c) => {
+            if (incomingHasSessionToken && isSessionTokenCookieName(c.name)) return false;
+            const key = `${cleanCookieDomain(c.domain)}|${String(c.name).toLowerCase()}`;
+            if (incomingKeys.has(key)) return false;
+            return !clearBeforeInject || isPreservableAuthOrDeviceCookie(c);
+          });
+          if (clearBeforeInject) {
+            await browserSession.clearStorageData({ storages: ['cookies'] });
+          }
+          for (const old of preserved) {
+            await this.setCookieWithFallback(browserSession, old).catch(() => {});
+          }
+          for (const cookie of filteredIncoming) {
+            if (await this.setCookieWithFallback(browserSession, cookie)) count += 1;
+          }
+        }
+      } catch (injectError) {
+        // Atomic rollback to snapshot if critical session-token injection failed
+        if (existingValid.length) {
+          await browserSession.clearStorageData({ storages: ['cookies'] }).catch(() => {});
+          for (const old of existingValid) {
+            await this.setCookieWithFallback(browserSession, old).catch(() => {});
+          }
+        }
+        throw injectError;
+      }
+
+      const latestToken = extractSessionTokenFromCookies(filteredIncoming);
+      if (latestToken) {
+        this.lastKnownSessionTokens.set(environment.id, latestToken);
+        this.envAuthStates.set(environment.id, 'logged-in');
+      }
+
+      if (typeof browserSession.flushStorageData === 'function') {
+        await browserSession.flushStorageData();
+      }
+      return count;
+    } finally {
+      this.suppressCookieWatch.delete(environment.partition);
     }
-    let count = 0;
-    for (const cookie of cookies) {
-      await browserSession.cookies.set(cookieToSetDetails(cookie));
-      count += 1;
-    }
-    if (typeof browserSession.flushStorageData === 'function') {
-      await browserSession.flushStorageData();
-    }
-    return count;
   }
 
   async pullAndLogin({
@@ -513,6 +671,7 @@ class RemoteAuthManager {
     targetEnvironmentId = '',
     openWindow,
     clearBeforeInject,
+    forceOverwrite = false,
   } = {}) {
     const cleanRemoteId = String(remoteAccountId || '').trim();
     if (!cleanRemoteId) throw new Error('请选择要拉取登录的远端账号。');
@@ -529,6 +688,15 @@ class RemoteAuthManager {
       if (!targetEnv) throw new Error('指定的目标本地环境不存在。');
     } else {
       targetEnv = envs.find((item) => item.remoteAccountId === cleanRemoteId) || null;
+    }
+
+    if (targetEnv && !forceOverwrite && targetEnv.provider !== 'custom' && !resolved.sessionToken) {
+      const targetSession = this.session.fromPartition(targetEnv.partition);
+      const localRaw = await targetSession.cookies.get({}).catch(() => []);
+      const localToken = extractSessionTokenFromCookies(localRaw);
+      if (localToken) {
+        throw new Error(`远端账号「${resolved.accountMeta.name || cleanRemoteId}」当前不包含有效 SessionToken，已阻止覆盖本地仍有效的登录会话。`);
+      }
     }
 
     const syncedAt = new Date().toISOString();
@@ -557,13 +725,15 @@ class RemoteAuthManager {
       });
       createdNew = true;
     } else if (this.config.syncMetadataOnPull) {
+      // Never overwrite a configured local proxy with an empty remote proxy (prevents sudden IP switch & risk-control logout)
+      const safeProxy = resolved.accountMeta.proxy ? resolved.accountMeta.proxy : (finalEnv.proxy || '');
       finalEnv = await this.updateEnvironment(finalEnv.id, {
         name: finalEnv.name || resolved.accountMeta.name,
         provider: resolved.accountMeta.provider || finalEnv.provider || 'chatgpt',
         baseUrl: resolved.accountMeta.baseUrl || finalEnv.baseUrl || 'https://chatgpt.com/',
-        proxy: resolved.accountMeta.proxy !== undefined ? resolved.accountMeta.proxy : finalEnv.proxy,
-        locale: resolved.accountMeta.locale || finalEnv.locale || 'zh-CN',
-        timezone: resolved.accountMeta.timezone || finalEnv.timezone || 'Asia/Shanghai',
+        proxy: safeProxy,
+        locale: finalEnv.locale || resolved.accountMeta.locale || 'zh-CN',
+        timezone: finalEnv.timezone || resolved.accountMeta.timezone || 'Asia/Shanghai',
         imageBridgeEnabled: resolved.accountMeta.imageBridgeEnabled !== undefined
           ? resolved.accountMeta.imageBridgeEnabled
           : finalEnv.imageBridgeEnabled,
@@ -635,18 +805,46 @@ class RemoteAuthManager {
     notes = '',
     createNew = false,
     source = 'manual',
+    allowClearAuth = false,
   } = {}) {
     const envs = this.getEnvironments() || [];
     const env = envs.find((item) => item.id === environmentId);
     if (!env) throw new Error('指定的本地环境不存在。');
 
     const browserSession = this.session.fromPartition(env.partition);
+    if (typeof browserSession.flushStorageData === 'function') {
+      await browserSession.flushStorageData().catch(() => {});
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
     const rawCookies = await browserSession.cookies.get({});
-    const cookies = rawCookies.map((cookie) => serializeCookie(cookie));
+    const cookies = rawCookies
+      .map((cookie) => serializeCookie(cookie))
+      .filter((cookie) => !isCookieExpired(cookie, nowSec));
     const sessionToken = extractSessionTokenFromCookies(cookies);
 
     if (!cookies.length && !sessionToken) {
       throw new Error(`环境「${env.name}」当前没有任何登录 Cookie，请先打开窗口完成登录后再上传。`);
+    }
+
+    const authState = this.envAuthStates.get(env.id) || 'unknown';
+    const isAutoSync = source === 'auto-close' || source === 'token-rotation';
+    const targetRemoteId = createNew ? '' : String(remoteAccountId || env.remoteAccountId || '').trim();
+
+    if (env.provider !== 'custom' && !allowClearAuth) {
+      if (!sessionToken && (isAutoSync || targetRemoteId)) {
+        const err = new Error(`环境「${env.name}」当前未检测到有效 SessionToken（可能已退出登录或仅加载了验证页），已阻止覆盖远端登录态。`);
+        err.code = 'MISSING_SESSION_TOKEN';
+        throw err;
+      }
+      if (isAutoSync && (authState === 'expired' || authState === 'logged-out')) {
+        const err = new Error(`环境「${env.name}」当前会话状态为 ${authState}，已跳过自动覆盖远端登录态。`);
+        err.code = 'INACTIVE_AUTH_STATE';
+        throw err;
+      }
+    }
+
+    if (sessionToken) {
+      this.lastKnownSessionTokens.set(env.id, sessionToken);
     }
 
     const payload = {
@@ -659,11 +857,11 @@ class RemoteAuthManager {
       locale: env.locale || 'zh-CN',
       timezone: env.timezone || 'Asia/Shanghai',
       imageBridgeEnabled: env.imageBridgeEnabled !== false,
+      source,
       cookies,
       sessionToken,
+      ...(allowClearAuth ? { allowClearAuth: true } : {}),
     };
-
-    const targetRemoteId = createNew ? '' : String(remoteAccountId || env.remoteAccountId || '').trim();
     let action = 'created';
     let response;
     if (targetRemoteId) {
@@ -837,7 +1035,202 @@ class RemoteAuthManager {
     };
   }
 
+  trackSyncPromise(promise) {
+    this.inFlightSyncPromises.add(promise);
+    promise.finally(() => {
+      this.inFlightSyncPromises.delete(promise);
+    });
+    return promise;
+  }
+
+  hasPendingSyncs() {
+    return this.inFlightSyncPromises.size > 0 || this.rotationTimers.size > 0;
+  }
+
+  async flushPendingSyncs({ timeoutMs = 4000 } = {}) {
+    for (const [envId, timer] of [...this.rotationTimers.entries()]) {
+      clearTimeout(timer);
+      this.rotationTimers.delete(envId);
+      this.triggerRotationSync(envId);
+    }
+    if (!this.inFlightSyncPromises.size) return;
+    await Promise.race([
+      Promise.allSettled([...this.inFlightSyncPromises]),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  }
+
+  triggerRotationSync(environmentId) {
+    const envs = this.getEnvironments() || [];
+    const env = envs.find((item) => item.id === environmentId);
+    if (!env || !env.remoteAccountId || !this.isPluginInstalled() || !this.config.autoPushOnClose || !this.config.serverUrl) {
+      return null;
+    }
+    if (env.remoteServerUrl && env.remoteServerUrl !== this.config.serverUrl) {
+      return null;
+    }
+    if (this.autoPushInFlight.has(environmentId)) return null;
+
+    const task = (async () => {
+      const browserSession = this.session.fromPartition(env.partition);
+      const rawCookies = await browserSession.cookies.get({}).catch(() => []);
+      const token = extractSessionTokenFromCookies(rawCookies);
+      if (!token) {
+        this.envAuthStates.set(environmentId, 'logged-out');
+        return;
+      }
+      if (token === this.lastKnownSessionTokens.get(environmentId)) {
+        return;
+      }
+      const state = this.envAuthStates.get(environmentId);
+      if (state === 'expired' || state === 'logged-out') return;
+
+      this.autoPushInFlight.add(environmentId);
+      try {
+        await this.pushEnvironment(environmentId, {
+          remoteAccountId: env.remoteAccountId,
+          source: 'token-rotation',
+        });
+      } catch {
+        // Silent background rotation sync
+      } finally {
+        this.autoPushInFlight.delete(environmentId);
+      }
+    })();
+    return this.trackSyncPromise(task);
+  }
+
+  scheduleRotationSync(environmentId, delayMs = 2500) {
+    const existingTimer = this.rotationTimers.get(environmentId);
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      this.rotationTimers.delete(environmentId);
+      this.triggerRotationSync(environmentId);
+    }, delayMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.rotationTimers.set(environmentId, timer);
+  }
+
+  attachEnvironmentSessionWatcher(environment, win) {
+    if (!environment?.id || !environment?.partition) return;
+    const browserSession = this.session.fromPartition(environment.partition);
+
+    browserSession.cookies.get({}).then((raw) => {
+      const initialToken = extractSessionTokenFromCookies(raw);
+      if (initialToken && !this.lastKnownSessionTokens.has(environment.id)) {
+        this.lastKnownSessionTokens.set(environment.id, initialToken);
+      }
+    }).catch(() => {});
+
+    if (!this.watchedPartitions.has(environment.partition) && typeof browserSession.cookies?.on === 'function') {
+      this.watchedPartitions.add(environment.partition);
+      browserSession.cookies.on('changed', (_event, cookie) => {
+        if (this.suppressCookieWatch.has(environment.partition)) return;
+        if (!isSessionTokenCookieName(cookie?.name)) return;
+        const currentEnv = (this.getEnvironments() || []).find((item) => item.partition === environment.partition);
+        if (!currentEnv || !currentEnv.remoteAccountId) return;
+        this.scheduleRotationSync(currentEnv.id, 2500);
+      });
+    }
+
+    if (win && !win.isDestroyed() && win.webContents && typeof win.webContents.on === 'function') {
+      win.webContents.on('did-finish-load', async () => {
+        if (win.isDestroyed()) return;
+        const currentEnv = (this.getEnvironments() || []).find((item) => item.id === environment.id);
+        if (!currentEnv || currentEnv.provider === 'custom') return;
+        const currentUrl = String(win.webContents.getURL?.() || '');
+        if (!/^https:\/\/([^/]+\.)?(chatgpt\.com|chat\.openai\.com)\//i.test(currentUrl)) return;
+        try {
+          const probe = await win.webContents.executeJavaScript(`
+            (async () => {
+              try {
+                const r = await fetch('/api/auth/session', { credentials: 'include', cache: 'no-store' });
+                const d = await r.json().catch(() => ({}));
+                return {
+                  ok: r.ok,
+                  hasToken: Boolean(d && d.accessToken),
+                  err: d && d.error ? String(d.error) : '',
+                };
+              } catch {
+                return null;
+              }
+            })()
+          `, true);
+          if (!probe) return;
+          if (probe.hasToken && !probe.err) {
+            this.envAuthStates.set(environment.id, 'logged-in');
+            if (currentEnv.remoteAccountId) {
+              this.scheduleRotationSync(environment.id, 1500);
+            }
+          } else if (probe.err) {
+            this.envAuthStates.set(environment.id, 'expired');
+          } else if (probe.ok) {
+            this.envAuthStates.set(environment.id, 'logged-out');
+          }
+        } catch {
+          // Ignore navigation races
+        }
+      });
+    }
+  }
+
+  async syncLinkedEnvironmentBeforeOpen(environmentId) {
+    if (!this.isPluginInstalled() || !this.config.serverUrl) {
+      return { synced: false, reason: 'disabled' };
+    }
+    if (this.syncingBeforeOpen.has(environmentId)) {
+      return { synced: false, reason: 'in-progress' };
+    }
+    const envs = this.getEnvironments() || [];
+    const env = envs.find((item) => item.id === environmentId);
+    if (!env || !env.remoteAccountId) {
+      return { synced: false, reason: 'not-linked' };
+    }
+    if (env.remoteServerUrl && env.remoteServerUrl !== this.config.serverUrl) {
+      return { synced: false, reason: 'server-mismatch' };
+    }
+
+    this.syncingBeforeOpen.add(environmentId);
+    try {
+      const metaRes = await this.requestJson(
+        `/api/accounts/${encodeURIComponent(env.remoteAccountId)}`,
+        { timeoutMs: Math.min(this.config.timeoutMs || 10000, 3500) },
+      );
+      const remoteMeta = metaRes.account || metaRes;
+      const remoteVersion = Number(remoteMeta?.version || 0);
+      const localVersion = Number(env.remoteVersion || 0);
+
+      if (remoteMeta?.hasSessionToken === false && env.provider !== 'custom') {
+        return { synced: false, reason: 'remote-missing-token' };
+      }
+      if (remoteVersion <= localVersion) {
+        return { synced: false, reason: 'up-to-date', localVersion, remoteVersion };
+      }
+
+      const pulled = await this.pullAndLogin({
+        remoteAccountId: env.remoteAccountId,
+        targetEnvironmentId: env.id,
+        openWindow: false,
+      });
+      return {
+        synced: true,
+        previousVersion: localVersion,
+        remoteVersion: pulled.remoteVersion || remoteVersion,
+        cookiesInjected: pulled.cookiesInjected,
+      };
+    } catch (error) {
+      return { synced: false, reason: 'unreachable', error: error.message || String(error) };
+    } finally {
+      this.syncingBeforeOpen.delete(environmentId);
+    }
+  }
+
   async handleWindowClosed(environmentId) {
+    const pendingTimer = this.rotationTimers.get(environmentId);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      this.rotationTimers.delete(environmentId);
+    }
     if (!this.isPluginInstalled() || !this.config.autoPushOnClose || !this.config.serverUrl) {
       return { skipped: true, reason: 'disabled' };
     }
@@ -853,25 +1246,32 @@ class RemoteAuthManager {
       return { skipped: true, reason: 'in-flight' };
     }
 
-    this.autoPushInFlight.add(environmentId);
-    try {
-      const res = await this.pushEnvironment(environmentId, {
-        remoteAccountId: env.remoteAccountId,
-        source: 'auto-close',
-      });
-      return { skipped: false, ...res };
-    } catch (error) {
-      console.error(`关闭窗口自动回传「${env.name}」Cookie 失败:`, error.message || error);
-      this.onSyncEvent({
-        type: 'auto-push-error',
-        environmentId,
-        environmentName: env.name,
-        error: error.message || String(error),
-      });
-      return { skipped: false, ok: false, error: error.message || String(error) };
-    } finally {
-      this.autoPushInFlight.delete(environmentId);
-    }
+    const task = (async () => {
+      this.autoPushInFlight.add(environmentId);
+      try {
+        const res = await this.pushEnvironment(environmentId, {
+          remoteAccountId: env.remoteAccountId,
+          source: 'auto-close',
+        });
+        return { skipped: false, ...res };
+      } catch (error) {
+        if (error?.code === 'MISSING_SESSION_TOKEN' || error?.code === 'INACTIVE_AUTH_STATE') {
+          return { skipped: true, reason: 'not-authenticated', detail: error.message };
+        }
+        console.error(`关闭窗口自动回传「${env.name}」Cookie 失败:`, error.message || error);
+        this.onSyncEvent({
+          type: 'auto-push-error',
+          environmentId,
+          environmentName: env.name,
+          error: error.message || String(error),
+        });
+        return { skipped: false, ok: false, error: error.message || String(error) };
+      } finally {
+        this.autoPushInFlight.delete(environmentId);
+      }
+    })();
+
+    return this.trackSyncPromise(task);
   }
 }
 

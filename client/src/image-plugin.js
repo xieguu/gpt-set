@@ -288,6 +288,7 @@ function buildConsoleEvalWrapper(asyncBody, envMeta = {}) {
       const __logs = [];
       let __cleared = false;
       let __copiedText = '';
+      let __navigateUrl = '';
       const __MAX_LOGS = 200;
       const __MAX_STR = 16000;
 
@@ -401,6 +402,23 @@ function buildConsoleEvalWrapper(asyncBody, envMeta = {}) {
         __copiedText = typeof value === 'string' ? value : __formatVal(value, { quoteStrings: false });
         return __copiedText;
       };
+      const goto = (rawUrl) => {
+        const trimmed = String(rawUrl ?? '').trim();
+        if (!trimmed) throw new Error('请输入要跳转的网址。');
+        const withProto = /^[a-zA-Z][a-zA-Z0-9+.-]*:\\/\\//.test(trimmed) ? trimmed : ('https://' + trimmed);
+        let finalHref = withProto;
+        if (typeof URL === 'function') {
+          const parsed = new URL(withProto);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            throw new Error('仅支持跳转到 https:// 或 http:// 网址。');
+          }
+          finalHref = parsed.href;
+        } else if (!/^https?:\\/\\/\\S+/i.test(withProto)) {
+          throw new Error('仅支持跳转到 https:// 或 http:// 网址。');
+        }
+        __navigateUrl = finalHref;
+        return '正在跳转到 ' + finalHref;
+      };
 
       const __origWriteText = (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function')
         ? navigator.clipboard.writeText.bind(navigator.clipboard)
@@ -423,6 +441,7 @@ function buildConsoleEvalWrapper(asyncBody, envMeta = {}) {
         $x,
         copy,
         clear,
+        goto,
       };
 
       try {
@@ -438,7 +457,8 @@ function buildConsoleEvalWrapper(asyncBody, envMeta = {}) {
           logs: __logs,
           cleared: __cleared,
           copiedText: __copiedText,
-          pageUrl: typeof location !== 'undefined' ? location.href : '',
+          navigateUrl: __navigateUrl,
+          pageUrl: __navigateUrl || (typeof location !== 'undefined' ? location.href : ''),
           pageTitle: typeof document !== 'undefined' ? document.title : '',
         };
       } catch (err) {
@@ -765,7 +785,9 @@ class ImagePluginManager {
       const targetDir = pending?.downloadDir || this.downloadDir;
       const prefix = pending?.prefix ? `${pending.prefix}-` : '';
       const rawName = safeFileName(item.getFilename(), `chatgpt-${Date.now()}.png`);
-      const finalName = `${prefix}${Date.now()}-${rawName}`;
+      const finalName = (!pending && rawName.toLowerCase() === 'auth.json')
+        ? 'auth.json'
+        : `${prefix}${Date.now()}-${rawName}`;
       const savePath = path.join(targetDir, finalName);
 
       try {
@@ -1624,7 +1646,31 @@ class ImagePluginManager {
         name: env.name,
         baseUrl: env.baseUrl,
       });
-      const evalRes = await this.evalInWindow(win, wrapper, 30_000);
+      let evalRes;
+      try {
+        evalRes = await this.evalInWindow(win, wrapper, 30_000);
+      } catch (evalErr) {
+        const msg = String(evalErr?.message || evalErr || '');
+        if (/Render frame was disposed|Script failed to execute/i.test(msg)) {
+          evalRes = {
+            isError: false,
+            resultType: 'string',
+            resultText: '"已触发页面跳转"',
+            logs: [],
+            pageUrl: !win.isDestroyed() && typeof win.webContents?.getURL === 'function'
+              ? win.webContents.getURL()
+              : env.baseUrl,
+            pageTitle: '',
+          };
+        } else {
+          throw evalErr;
+        }
+      }
+      if (evalRes?.navigateUrl && !win.isDestroyed() && typeof win.loadURL === 'function') {
+        win.loadURL(evalRes.navigateUrl).catch((navErr) => {
+          console.warn(`环境「${env.name}」跳转 ${evalRes.navigateUrl} 失败:`, navErr?.message || navErr);
+        });
+      }
       const durationMs = Math.max(1, Date.now() - startedAt);
 
       const record = {

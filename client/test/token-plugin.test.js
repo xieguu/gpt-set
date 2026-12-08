@@ -214,19 +214,40 @@ test('js-console-runner evaluates expressions, multi-line async code, console lo
   const userDataDir = path.join(tempRoot, 'userData');
   const exportDir = path.join(tempRoot, 'exports');
 
-  const pageContext = vm.createContext({
+    const pageContext = vm.createContext({
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+    TextEncoder,
+    fetch: async (url) => {
+      if (url === '/api/auth/session') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            user: { id: 'user-codex-1', name: 'Codex User', email: 'codex@example.com' },
+            account: { id: 'acct-codex-99', planType: 'pro' },
+            expires: '2027-01-15T00:00:00.000Z',
+            accessToken: 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLWNvZGV4LTEifQ.sig',
+            sessionToken: 'sess-refresh-tok-xyz',
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
     console: { log() {}, info() {}, warn() {}, error() {}, dir() {}, table() {}, clear() {} },
     document: {
       title: 'ChatGPT Mock Page',
       querySelector: (sel) => (sel === '#app' ? { tagName: 'DIV', id: 'app', className: 'main' } : null),
       querySelectorAll: () => [{ tagName: 'P' }, { tagName: 'P' }],
     },
-    location: { href: 'https://chatgpt.com/c/123' },
+    location: { href: 'https://chatgpt.com/c/123', hostname: 'chatgpt.com' },
   });
   pageContext.window = pageContext;
 
+  const loadedUrls = [];
   const mockWin = {
     isDestroyed: () => false,
+    loadURL: async (target) => { loadedUrls.push(target); },
     webContents: {
       isLoadingMainFrame: () => false,
       mainFrame: {
@@ -285,6 +306,41 @@ test('js-console-runner evaluates expressions, multi-line async code, console lo
     assert.equal(r3.results[0].ok, true);
     assert.equal(r3.results[0].isError, true);
     assert.match(r3.results[0].errorText, /custom boom/);
+
+    // 4. Custom URL redirect snippet navigates target window to https://www.baidu.com
+    const r4 = await manager.runBatch({
+      pluginId: 'js-console-runner',
+      environmentIds: ['env-1'],
+      prompt: 'const targetUrl = "https://www.baidu.com";\nconsole.log("正在跳转到自定义网址:", targetUrl);\ntypeof goto === "function" ? goto(targetUrl) : (setTimeout(() => { location.href = targetUrl; }, 50), `已触发跳转: ${targetUrl}`)',
+    });
+    assert.equal(r4.results[0].isError, false);
+    assert.match(r4.results[0].resultText, /https:\/\/www\.baidu\.com/);
+    assert.equal(loadedUrls.length, 1);
+    assert.equal(loadedUrls[0], 'https://www.baidu.com');
+
+    // 5. Codex Auth Helper pure-JS console script (from renderer.js) synthesizes Codex auth.json & copies to clipboard
+    const rendererSource = await fs.readFile(path.resolve(__dirname, '..', 'src', 'renderer.js'), 'utf8');
+    const scriptMatch = /const CODEX_AUTH_HELPER_SCRIPT = (`[\s\S]*?`);\r?\n\r?\nconst CONSOLE_SNIPPETS/.exec(rendererSource);
+    assert.ok(scriptMatch, 'CODEX_AUTH_HELPER_SCRIPT should exist in renderer.js');
+    const codexScript = vm.runInNewContext(scriptMatch[1]);
+    const r5 = await manager.runBatch({
+      pluginId: 'js-console-runner',
+      environmentIds: ['env-1'],
+      prompt: codexScript,
+    });
+    assert.equal(r5.results[0].isError, false);
+    const copiedAuth = JSON.parse(r5.results[0].copiedText);
+    assert.equal(copiedAuth.auth_mode, 'chatgpt');
+    assert.equal(copiedAuth.OPENAI_API_KEY, null);
+    assert.equal(copiedAuth.tokens.account_id, 'acct-codex-99');
+    assert.equal(copiedAuth.tokens.refresh_token, 'sess-refresh-tok-xyz');
+    assert.match(copiedAuth.tokens.id_token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.synthetic$/);
+    const [hdrB64, payB64] = copiedAuth.tokens.id_token.split('.');
+    const decodedHdr = JSON.parse(Buffer.from(hdrB64, 'base64url').toString('utf8'));
+    const decodedPay = JSON.parse(Buffer.from(payB64, 'base64url').toString('utf8'));
+    assert.equal(decodedHdr.cpa_synthetic, true);
+    assert.equal(decodedPay.email, 'codex@example.com');
+    assert.equal(decodedPay['https://api.openai.com/auth'].chatgpt_plan_type, 'pro');
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

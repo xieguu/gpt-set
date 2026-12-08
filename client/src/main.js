@@ -421,7 +421,12 @@ function securePopupOptions(url, environment) {
 }
 
 async function openEnvironment(id) {
-  const environment = findEnvironment(id);
+  let environment = findEnvironment(id);
+  const existingOpenWindows = [...(environmentWindows.get(environment.id) || [])].filter((w) => !w.isDestroyed());
+  if (!existingOpenWindows.length && environment.remoteAccountId && remoteAuthManager) {
+    await remoteAuthManager.syncLinkedEnvironmentBeforeOpen(environment.id).catch(() => {});
+    environment = findEnvironment(id);
+  }
   const browserSession = session.fromPartition(environment.partition);
   activeEnvironmentSessions.add(environment.id);
   configureSession(browserSession);
@@ -461,6 +466,7 @@ async function openEnvironment(id) {
   win.webContents.setWindowOpenHandler(({ url }) => securePopupOptions(url, environment));
   win.webContents.on('did-create-window', (child) => configureChildWindow(child, environment));
   keepChatGptManager?.attachWindowAutoInject(win, environment.id);
+  remoteAuthManager?.attachEnvironmentSessionWatcher(environment, win);
   win.on('close', () => {
     const bounds = win.getBounds();
     const existing = environments.find((item) => item.id === environment.id);
@@ -495,6 +501,7 @@ function createMainWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 640,
+    show: false,
     title: 'GPT Set',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -504,6 +511,11 @@ function createMainWindow() {
     },
   });
   mainWindow.removeMenu();
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.show();
+    mainWindow.focus();
+  });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -1079,5 +1091,15 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-app.on('before-quit', () => mcpManager?.shutdown());
+let quittingAfterRemoteSync = false;
+app.on('before-quit', (event) => {
+  mcpManager?.shutdown();
+  if (!quittingAfterRemoteSync && remoteAuthManager?.hasPendingSyncs()) {
+    event.preventDefault();
+    quittingAfterRemoteSync = true;
+    remoteAuthManager.flushPendingSyncs({ timeoutMs: 4000 }).finally(() => {
+      app.quit();
+    });
+  }
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

@@ -309,6 +309,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderRemoteCards(query: String) {
+        listContainer.addView(TextView(this).apply {
+            text = "⚠️ 注意：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。"
+            setTextColor(Color.parseColor("#FDE68A"))
+            setBackgroundResource(R.drawable.bg_card_remote)
+            textSize = 12f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(10) }
+        })
         if (!remoteConfig.configured) {
             renderEmptyCard(
                 title = "尚未连接远端账号服务器",

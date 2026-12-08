@@ -199,7 +199,10 @@ object RemoteAccountApi {
             put("notes", account.notes)
             put("provider", "chatgpt")
             put("baseUrl", account.baseUrl.ifBlank { "https://chatgpt.com/" })
-            put("proxy", account.proxy)
+            if (account.proxy.isNotBlank() || account.remoteAccountId.isBlank()) {
+                put("proxy", account.proxy)
+            }
+            put("source", "android-sync")
             put("locale", account.locale.ifBlank { "zh-CN" })
             put("timezone", account.timezone.ifBlank { "Asia/Shanghai" })
             put("cookies", JSONArray().apply { mergedCookies.forEach { put(it.toJson()) } })

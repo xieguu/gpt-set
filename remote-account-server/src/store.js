@@ -157,6 +157,26 @@ function normalizeTags(input) {
   return out;
 }
 
+function isSessionTokenCookieName(name) {
+  const n = String(name || '');
+  return n === '__Secure-next-auth.session-token' || /^__Secure-next-auth\.session-token\.\d+$/.test(n);
+}
+
+function cleanCookieDomain(domain) {
+  return String(domain || '').trim().replace(/^\./, '').toLowerCase();
+}
+
+function isPreservableCrossDeviceCookie(cookie, nowSeconds = Math.floor(Date.now() / 1000)) {
+  if (!cookie || !cookie.name || isSessionTokenCookieName(cookie.name)) return false;
+  if (!cookie.session && Number.isFinite(Number(cookie.expirationDate)) && Number(cookie.expirationDate) <= nowSeconds) {
+    return false;
+  }
+  const lower = String(cookie.name).toLowerCase();
+  if (lower === 'oai-did' || lower === 'oai-sc' || lower === '_puid') return true;
+  const host = cleanCookieDomain(cookie.domain);
+  return host === 'openai.com' || host.endsWith('.openai.com');
+}
+
 function normalizeMetadata(input = {}, existing = {}) {
   const name = String(input.name ?? existing.name ?? '').trim();
   if (!name || name.length > 80) throw new Error('账号名称必须为 1–80 个字符。');
@@ -164,7 +184,12 @@ function normalizeMetadata(input = {}, existing = {}) {
   const notes = String(input.notes ?? existing.notes ?? '').trim().slice(0, 500);
   const provider = (input.provider ?? existing.provider) === 'custom' ? 'custom' : 'chatgpt';
   const baseUrl = normalizeBaseUrl(input.baseUrl ?? existing.baseUrl);
-  const proxy = normalizeProxy(input.proxy !== undefined ? input.proxy : existing.proxy);
+  const isAutoOrMobileSync = input.preserveEmptyProxy === true
+    || ['auto-close', 'token-rotation', 'android-sync'].includes(String(input.source || ''));
+  const rawProxyInput = (input.proxy === '' && existing.proxy && isAutoOrMobileSync)
+    ? existing.proxy
+    : (input.proxy !== undefined ? input.proxy : existing.proxy);
+  const proxy = normalizeProxy(rawProxyInput);
   const locale = String(input.locale ?? existing.locale ?? 'zh-CN').trim().slice(0, 32) || 'zh-CN';
   const timezone = String(input.timezone ?? existing.timezone ?? 'Asia/Shanghai').trim().slice(0, 64) || 'Asia/Shanghai';
   const imageBridgeEnabled = input.imageBridgeEnabled !== undefined
@@ -478,13 +503,50 @@ class EncryptedAccountStore {
     if (hasCredsUpdate) {
       const credsSource = isObject(input.credentials) ? input.credentials : input;
       const creds = normalizeCredentials(credsSource);
-      record.credentialType = creds.credentialType;
-      record.cookieCount = creds.cookieCount;
+      const allowClearAuth = input.allowClearAuth === true || credsSource.allowClearAuth === true;
+      if (record.hasSessionToken && !creds.hasSessionToken && !allowClearAuth) {
+        Object.assign(record, backup);
+        const err = new Error('远端账号已有有效 SessionToken，拒绝被未登录或缺少登录凭证的会话覆盖。');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      let mergedCookies = creds.cookies;
+      if (record.encryptedCredentials) {
+        try {
+          const prev = this.decryptCredentials(record.encryptedCredentials);
+          const prevCookies = Array.isArray(prev?.cookies) ? prev.cookies : [];
+          if (prevCookies.length) {
+            const nowSec = Math.floor(Date.now() / 1000);
+            const incomingKeys = new Set(
+              mergedCookies.map((c) => `${cleanCookieDomain(c.domain)}|${String(c.name).toLowerCase()}`),
+            );
+            const preserved = prevCookies
+              .filter((old) => {
+                if (!isPreservableCrossDeviceCookie(old, nowSec)) return false;
+                const key = `${cleanCookieDomain(old.domain)}|${String(old.name).toLowerCase()}`;
+                return !incomingKeys.has(key);
+              })
+              .map((old) => normalizeCookie(old));
+            if (preserved.length && mergedCookies.length + preserved.length <= LIMITS.cookiesPerAccount) {
+              mergedCookies = [...mergedCookies, ...preserved];
+            }
+          }
+        } catch {
+          // Keep incoming cookies as-is if previous envelope couldn't be merged
+        }
+      }
+
+      const finalType = mergedCookies.length && creds.sessionToken
+        ? 'mixed'
+        : (mergedCookies.length ? 'cookie-bundle' : 'session-token');
+      record.credentialType = finalType;
+      record.cookieCount = mergedCookies.length;
       record.hasSessionToken = creds.hasSessionToken;
       record.version = Number(record.version || 1) + 1;
       record.lastSyncedAt = now;
       record.encryptedCredentials = this.encryptCredentials({
-        cookies: creds.cookies,
+        cookies: mergedCookies,
         sessionToken: creds.sessionToken,
       });
     }

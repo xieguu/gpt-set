@@ -2,6 +2,9 @@
 
 原生 Kotlin + Android WebView 多账号隔离与远端云登录客户端，与桌面端 GPT Set 及 `remote-account-server` 协议 100% 互通。
 
+> [!WARNING]
+> **注意**：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
+
 ## 核心能力
 
 - **💻 本地账号 / ☁️ 远端账号双标签页**：切换账号时自动执行「加密保存/回传上一账号 Cookie → 清空 WebView Cookie 与站点存储 → 通过 `CookieManager` 注入目标账号完整 Cookie（含 `HttpOnly`）→ 加载 ChatGPT」。

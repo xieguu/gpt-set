@@ -235,6 +235,8 @@ object CookieEngine {
             normalizedBase,
             "https://$baseHost/",
             "https://chatgpt.com/",
+            "https://auth.openai.com/",
+            "https://auth0.openai.com/",
         )
         // Key by (cleanDomain, name) so multi-domain cookies like oai-did on .chatgpt.com vs .openai.com never collide
         val captured = linkedMapOf<Pair<String, String>, CookieItem>()
@@ -277,10 +279,16 @@ object CookieEngine {
             }
         }
 
-        // Preserve secondary auth domain cookies (e.g., auth.openai.com, .openai.com) cleanly under their own domain key
+        // Preserve secondary auth & device cookies (e.g., auth.openai.com, .openai.com, oai-did) without resurrecting stale session-token chunks
+        val sessionChunkRegex = Regex("^__Secure-next-auth\\.session-token(?:\\.\\d+)?$")
+        val nowSec = System.currentTimeMillis() / 1000.0
         for (old in existingCookies) {
+            if (sessionChunkRegex.matches(old.name)) continue
+            if (!old.session && old.expirationDate != null && old.expirationDate <= nowSec) continue
             val oldCleanDomain = old.domain.trimStart('.').lowercase()
-            if (oldCleanDomain == "openai.com" || oldCleanDomain.endsWith(".openai.com")) {
+            val isOpenAiAuthDomain = oldCleanDomain == "openai.com" || oldCleanDomain.endsWith(".openai.com")
+            val isDeviceCookie = old.name.equals("oai-did", ignoreCase = true) || old.name.equals("oai-sc", ignoreCase = true)
+            if (isOpenAiAuthDomain || isDeviceCookie) {
                 val key = oldCleanDomain to old.name
                 if (!captured.containsKey(key)) {
                     captured[key] = old

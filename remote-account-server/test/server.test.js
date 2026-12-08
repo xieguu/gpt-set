@@ -149,7 +149,21 @@ test('remote-account-server encrypts credentials at rest, enforces auth, and sup
     assert.equal(credsB.credentials.cookies.length, 0);
     assert.equal(credsB.credentials.sessionToken, 'raw-session-token-only-abc');
 
-    // 7. Update credentials increments version
+    // 7. Update credentials increments version & preserves existing cookies; rejects unauthenticated wipe with 409
+    const wipeAttempt = await fetch(`${srv.baseUrl}/api/accounts/${created.account.id}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Team Pro #1',
+        cookies: [SAMPLE_COOKIES[1]], // oai-did only, no sessionToken!
+        sessionToken: '',
+      }),
+    });
+    assert.equal(wipeAttempt.status, 409);
+
     const updateRes = await fetch(`${srv.baseUrl}/api/accounts/${created.account.id}/credentials`, {
       method: 'PUT',
       headers: {
@@ -163,6 +177,11 @@ test('remote-account-server encrypts credentials at rest, enforces auth, and sup
     assert.equal(updateRes.status, 200);
     const updated = await updateRes.json();
     assert.equal(updated.account.version, 2);
+    // Preserved oai-did from v1 while stripping stale v1 session-token cookie
+    const credsAfterV2 = srv.store.getCredentials(created.account.id);
+    assert.equal(credsAfterV2.credentials.sessionToken, 'rotated-session-token-v2');
+    assert.equal(credsAfterV2.credentials.cookies.some((c) => c.name === 'oai-did'), true);
+    assert.equal(credsAfterV2.credentials.cookies.some((c) => c.name === '__Secure-next-auth.session-token'), false);
 
     // 8. Delete removes account cleanly
     const delRes = await fetch(`${srv.baseUrl}/api/accounts/${tokenOnly.account.id}`, {

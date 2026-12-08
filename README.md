@@ -37,6 +37,9 @@
 
 从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-android.apk` 安装到 Android 8.0+ 手机，配置远端账号服务器地址与 `API_TOKEN` 即可在移动端免密连接服务器账号并支持退出自动回传最新 Cookie。源码与本机构建说明见 [android/README.md](android/README.md)。
 
+> [!WARNING]
+> **注意**：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
+
 ### 使用 Windows 免安装 ZIP 版
 
 从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-win-x64.zip`，解压到一个长期保留的普通目录（例如 `D:\Apps\GPT-Set`），双击运行目录内的 `GPT Set.exe`。
@@ -95,6 +98,8 @@ GPT Set 在主界面顶部提供 **「💻 本地账号」** 与 **「☁️ 远
   - 服务端采用 `AES-256-GCM` + `scrypt` 加密落盘，列表接口绝不暴露凭证；采用 `timingSafeEqual` 校验 `Authorization: Bearer <API_TOKEN>` / `X-API-Key`；内置 Web 管理控制台（浏览器访问服务端根路径 `/` 或子路径 `/gpt-accounts/` 即可管理账号和导入登录态包）。
   - 客户端通过 Electron 原生 `net.fetch` 请求远端（自动兼容系统代理与证书），非本机地址默认强制 HTTPS；关闭已关联远端账号的最后一个窗口时可自动回传刷新后的最新 Cookie。
 - **快速部署服务端**：详见 [remote-account-server/README.md](remote-account-server/README.md)（支持 Node.js 20+ 直接启动、Docker、`systemd` 守护进程以及 Caddy/Nginx HTTPS 子路径反代）。
+
+> **⚠️ 注意**：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
 
 ## KeepChatGPT 增强中心 🛡️
 

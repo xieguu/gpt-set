@@ -71,6 +71,9 @@
           <button type="button" id="remote-page-settings-btn" class="primary">⚙️ 服务器配置</button>
         </div>
       </section>
+      <div class="apk-risk-notice" role="note" style="margin:0 0 14px;padding:10px 14px;border-radius:10px;background:rgba(120,53,15,0.28);border:1px solid rgba(251,191,36,0.4);color:#fde68a;font-size:12.5px;line-height:1.55;">
+        ⚠️ <strong>注意</strong>：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
+      </div>
       <section id="remote-page-empty" class="empty" hidden>
         <h2 id="remote-page-empty-title">远端服务器还没有账号</h2>
         <p id="remote-page-empty-desc">你可以先在「💻 本地账号」点击「☁️ 上传远端」，或前往服务器配置 / 网页控制台录入账号。</p>
@@ -210,6 +213,10 @@
             </div>
           </div>
 
+          <div class="apk-risk-notice" role="note" style="margin:8px 0 10px;padding:9px 12px;border-radius:9px;background:rgba(120,53,15,0.28);border:1px solid rgba(251,191,36,0.4);color:#fde68a;font-size:12px;line-height:1.5;">
+            ⚠️ <strong>注意</strong>：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
+          </div>
+
           <div class="twocol region-num-row">
             <label>远端 API 服务器地址（支持 HTTPS 或本机调试 HTTP）
               <input type="url" id="remote-server-url" placeholder="例如：https://accounts.example.com 或 http://127.0.0.1:8790" />
@@ -312,6 +319,8 @@
             <div class="devtools-toolbar-right">
               <select id="console-snippet-select" aria-label="插入快捷 JS 片段">
                 <option value="">⚡ 快捷 JS 片段…</option>
+                <option value="codex-auth">🔐 Codex 认证助手 (生成并导出 auth.json)</option>
+                <option value="goto-url">🌐 跳转，自定义网址 (https://www.baidu.com)</option>
                 <option value="biz-promo">🎁 Business 首月免费结账链接生成</option>
                 <option value="page-info">📄 页面标题 / URL / 元素统计</option>
                 <option value="auth-session">🔑 读取当前会话 (/api/auth/session)</option>
@@ -329,7 +338,7 @@
             <div id="console-output-stream" class="devtools-output-stream" role="log" aria-live="polite"></div>
             <div class="devtools-prompt-box">
               <span class="console-chevron prompt" aria-hidden="true">&gt;</span>
-              <textarea id="console-code-input" rows="3" spellcheck="false" placeholder="输入 JavaScript 表达式或 async 代码（支持 $、$$、$x、$_、copy()、clear()、console.log/warn/error/table）…"></textarea>
+              <textarea id="console-code-input" rows="3" spellcheck="false" placeholder="输入 JavaScript 表达式或 async 代码（支持 goto(url)、$、$$、$x、$_、copy()、clear()、console.log/warn/error/table）…"></textarea>
             </div>
             <div class="devtools-prompt-footer">
               <label class="check console-enter-opt">
@@ -789,7 +798,7 @@
           <li><code>image-bridge</code>：统一管理并向目标浏览器环境注入/卸载 GPT Set Image Bridge 扩展，自动捕获页面生成图片投递至绑定 MCP 收件箱（<code>.chatgpt-image-inbox</code>），支持同步归档已捕获图片。</li>
           <li><code>js-console</code>：仿网页端 DevTools 控制台，在选定窗口实时运行任意表达式或 <code>async/await</code> JS 代码，捕获 <code>console.log/warn/error/table</code> 输出与返回值，内置 <code>$</code>、<code>$$</code>、<code>$x</code>、<code>$_</code>、<code>copy()</code>、<code>clear()</code>。</li>
           <li><code>token-export</code>：读取所选账号环境的 <code>/api/auth/session</code>，一键批量提取并导出 <code>accessToken</code>、账号邮箱与过期时间（自动生成 JSON 与 TXT 汇总文件）。</li>
-          <li><code>remote-auth</code>：连接远端账号 API 服务器，兼容拉取完整 Cookie 会话包或单条 <code>SessionToken</code> 写入本地隔离环境一键登录，并支持手动/关闭窗口时自动回传最新 Cookie。</li>
+          <li><code>remote-auth</code>：连接远端账号 API 服务器，兼容拉取完整 Cookie 会话包或单条 <code>SessionToken</code> 写入本地隔离环境一键登录，并支持手动/关闭窗口时自动回传最新 Cookie。（<strong>注意</strong>：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。）</li>
           <li><code>chat-broadcast</code>：向多个勾选编号窗口批量发送文本提问，等待回答稳定后提取回答文本摘要并保存窗口高清快照。</li>
           <li><code>prompt-pipeline</code>：支持用单独一行 <code>---</code> 分隔多步提示词，按顺序在目标窗口接力执行，最后一步自动触发原图下载。</li>
           <li><code>session-inspect</code>：批量巡检所选编号窗口的登录状态与页面连通性，采集实时窗口快照。</li>
@@ -875,7 +884,8 @@ return {
         <button type="button" class="secondary small" id="remote-quick-refresh-btn">🔄 刷新</button>
         <button type="button" class="secondary small" id="remote-quick-open-settings-btn">⚙️ 配置插件</button>
       </div>
-      <p id="remote-quick-status" class="hint" style="margin:6px 0 10px;">正在准备远端账号列表…</p>
+      <p id="remote-quick-status" class="hint" style="margin:6px 0 6px;">正在准备远端账号列表…</p>
+      <p style="margin:0 0 10px;padding:7px 10px;border-radius:8px;background:rgba(120,53,15,0.28);border:1px solid rgba(251,191,36,0.38);color:#fde68a;font-size:12px;">⚠️ 注意：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。</p>
       <div id="remote-quick-list" class="remote-account-list remote-quick-list"></div>
       <div class="dialog-actions">
         <button type="button" class="secondary" id="cancel-remote-login-dialog">关闭</button>
