@@ -64,6 +64,11 @@ contextBridge.exposeInMainWorld('gptSet', {
     ipcRenderer.on('plugin:externalConsoleResult', listener);
     return () => ipcRenderer.removeListener('plugin:externalConsoleResult', listener);
   },
+  onOAuthCallbackCaptured: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('plugin:oauthCallbackCaptured', listener);
+    return () => ipcRenderer.removeListener('plugin:oauthCallbackCaptured', listener);
+  },
   // KeepChatGPT 独立增强功能中心
   getKeepState: () => ipcRenderer.invoke('keep:getState'),
   updateKeepConfig: (patch) => ipcRenderer.invoke('keep:updateConfig', patch),

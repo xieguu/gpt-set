@@ -317,6 +317,21 @@ test('js-console-runner evaluates expressions, multi-line async code, console lo
     assert.match(r4.results[0].resultText, /https:\/\/www\.baidu\.com/);
     assert.equal(loadedUrls.length, 1);
     assert.equal(loadedUrls[0], 'https://www.baidu.com');
+
+    // 5. OAuth authorize URL redirect waits for and returns captured http://localhost:1455/auth/callback?... URL
+    const sampleAuthUrl = 'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann&code_challenge=hTZdTZ0Zz-Tu0ShTTSXSblbsNSNN2oCGyMrymCUe6K8&code_challenge_method=S256&codex_cli_simplified_flow=true&id_token_add_organizations=true&prompt=login&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&response_type=code&scope=openid+email+profile+offline_access&state=089a4df169e03684d474e10a1460869f';
+    const expectedCbUrl = 'http://localhost:1455/auth/callback?code=ac_demo_998877&state=089a4df169e03684d474e10a1460869f';
+    setTimeout(() => {
+      manager.notifyCapturedCallbackUrl('env-1', expectedCbUrl);
+    }, 30);
+    const rOAuth = await manager.runBatch({
+      pluginId: 'js-console-runner',
+      environmentIds: ['env-1'],
+      prompt: `goto(${JSON.stringify(sampleAuthUrl)})`,
+    });
+    assert.equal(rOAuth.results[0].isError, false);
+    assert.equal(rOAuth.results[0].copiedText, expectedCbUrl);
+    assert.equal(JSON.parse(rOAuth.results[0].resultText), expectedCbUrl);
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

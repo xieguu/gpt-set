@@ -1378,6 +1378,31 @@ if (window.gptSet.onExternalConsoleResult) {
   });
 }
 
+if (window.gptSet.onOAuthCallbackCaptured) {
+  window.gptSet.onOAuthCallbackCaptured((payload) => {
+    const callbackUrl = String(payload?.callbackUrl || '').trim();
+    if (!callbackUrl) return;
+    lastConsoleReturnText = JSON.stringify(callbackUrl);
+    consoleEntries.push({
+      id: `oauth-cb-${Date.now()}`,
+      ok: true,
+      kind: 'js-console',
+      environmentId: payload.environmentId || '',
+      environmentIndex: payload.environmentIndex || 0,
+      environmentName: payload.environmentName || '环境窗口',
+      code: '// OAuth 认证跳转返回网址捕获',
+      isError: false,
+      resultType: 'string',
+      resultText: JSON.stringify(callbackUrl),
+      logs: [{ level: 'log', text: `✅ 已捕获并自动复制返回网址: ${callbackUrl}` }],
+      durationMs: 1,
+      completedAt: new Date().toISOString(),
+    });
+    renderConsoleOutput({ scrollToBottom: true });
+    message(`✅ 已捕获 #${payload.environmentIndex || ''}「${payload.environmentName || ''}」认证返回网址并自动复制到剪贴板！`);
+  });
+}
+
 document.querySelector('#create-plugin-btn')?.addEventListener('click', () => openPluginDialog(null));
 document.querySelector('#close-plugin-dialog')?.addEventListener('click', () => pluginDialog?.close());
 document.querySelector('#cancel-plugin-dialog')?.addEventListener('click', () => pluginDialog?.close());

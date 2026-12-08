@@ -748,6 +748,38 @@ class ImagePluginManager {
     this.history = [];
     this.configuredSessions = new WeakSet();
     this.pendingDownloads = new Map();
+    this.oauthCallbackWaiters = new Map();
+  }
+
+  notifyCapturedCallbackUrl(environmentId, callbackUrl) {
+    const waiters = this.oauthCallbackWaiters.get(environmentId);
+    if (!waiters || !waiters.size) return false;
+    for (const resolve of [...waiters]) {
+      resolve(callbackUrl);
+    }
+    waiters.clear();
+    this.oauthCallbackWaiters.delete(environmentId);
+    return true;
+  }
+
+  waitForEnvironmentCallbackUrl(environmentId, timeoutMs = 180_000) {
+    return new Promise((resolve) => {
+      if (!this.oauthCallbackWaiters.has(environmentId)) {
+        this.oauthCallbackWaiters.set(environmentId, new Set());
+      }
+      const bucket = this.oauthCallbackWaiters.get(environmentId);
+      let timer = null;
+      const onCapture = (url) => {
+        if (timer) clearTimeout(timer);
+        bucket.delete(onCapture);
+        resolve(url);
+      };
+      timer = setTimeout(() => {
+        bucket.delete(onCapture);
+        resolve('');
+      }, timeoutMs);
+      bucket.add(onCapture);
+    });
   }
 
   isImageBridgeInstalled() {
@@ -1862,11 +1894,41 @@ class ImagePluginManager {
           return false;
         };
 
-        oauthWin.webContents.on('will-redirect', (event, url) => inspectCandidateUrl(event, url));
-        oauthWin.webContents.on('will-navigate', (event, url) => inspectCandidateUrl(event, url));
-        oauthWin.webContents.on('did-fail-load', (_event, _code, _desc, validatedURL) => {
-          inspectCandidateUrl(null, validatedURL);
-        });
+        const bindPopupHandlers = (targetWin) => {
+          targetWin.webContents.on('will-redirect', (event, url) => inspectCandidateUrl(event, url));
+          targetWin.webContents.on('will-navigate', (event, url) => inspectCandidateUrl(event, url));
+          targetWin.webContents.on('did-fail-load', (_event, _code, _desc, validatedURL) => {
+            inspectCandidateUrl(null, validatedURL);
+          });
+          if (typeof targetWin.webContents.setWindowOpenHandler === 'function') {
+            targetWin.webContents.setWindowOpenHandler(({ url }) => {
+              if (!url || url === 'about:blank' || url.startsWith('https://')) {
+                return {
+                  action: 'allow',
+                  overrideBrowserWindowOptions: {
+                    width: 520,
+                    height: 720,
+                    webPreferences: {
+                      partition: env.partition,
+                      contextIsolation: true,
+                      sandbox: true,
+                      nodeIntegration: false,
+                      webSecurity: true,
+                    },
+                  },
+                };
+              }
+              return { action: 'deny' };
+            });
+          }
+          targetWin.webContents.on('did-create-window', (childWin) => {
+            if (typeof childWin.removeMenu === 'function') childWin.removeMenu();
+            if (childWin.webContents?.setUserAgent) childWin.webContents.setUserAgent(ua);
+            bindPopupHandlers(childWin);
+          });
+        };
+
+        bindPopupHandlers(oauthWin);
         oauthWin.once('closed', () => {
           finish(new Error('已关闭 Codex OAuth 授权窗口，未完成授权。'));
         });
@@ -2087,10 +2149,48 @@ class ImagePluginManager {
           throw evalErr;
         }
       }
+      const expectsOAuthLoopback = (() => {
+        const probeText = `${evalRes?.navigateUrl || ''}\n${rawCode}`;
+        return /redirect_uri=(?:http%3A%2F%2F|http:\/\/)(?:localhost|127\.0\.0\.1)/i.test(probeText)
+          || /\/oauth\/authorize\?/i.test(probeText);
+      })();
+
+      let callbackPromise = null;
+      if (expectsOAuthLoopback) {
+        callbackPromise = this.waitForEnvironmentCallbackUrl(env.id, 180_000);
+        if (!win.isDestroyed()) {
+          if (typeof win.isMinimized === 'function' && win.isMinimized()) win.restore();
+          if (typeof win.show === 'function') win.show();
+          if (typeof win.focus === 'function') win.focus();
+        }
+      }
+
       if (evalRes?.navigateUrl && !win.isDestroyed() && typeof win.loadURL === 'function') {
         win.loadURL(evalRes.navigateUrl).catch((navErr) => {
-          console.warn(`环境「${env.name}」跳转 ${evalRes.navigateUrl} 失败:`, navErr?.message || navErr);
+          const msg = String(navErr?.message || navErr || '');
+          if (!/ERR_ABORTED/i.test(msg)) {
+            console.warn(`环境「${env.name}」跳转 ${evalRes.navigateUrl} 失败:`, msg);
+          }
         });
+      }
+
+      if (callbackPromise) {
+        report(`正在等待 #${envNumber}「${env.name}」完成认证跳转并返回回调网址…`);
+        const capturedCallbackUrl = await callbackPromise;
+        if (capturedCallbackUrl) {
+          evalRes = {
+            ...(evalRes || {}),
+            isError: false,
+            resultType: 'string',
+            resultText: JSON.stringify(capturedCallbackUrl),
+            copiedText: capturedCallbackUrl,
+            pageUrl: capturedCallbackUrl,
+            logs: [
+              ...(Array.isArray(evalRes?.logs) ? evalRes.logs : []),
+              { level: 'log', text: `✅ 已捕获并自动复制认证返回网址: ${capturedCallbackUrl}` },
+            ],
+          };
+        }
       }
       const durationMs = Math.max(1, Date.now() - startedAt);
 

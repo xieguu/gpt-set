@@ -1,5 +1,6 @@
 const { app, BrowserWindow, session, ipcMain, shell, dialog, clipboard, net } = require('electron');
 const fs = require('node:fs/promises');
+const tcpNet = require('node:net');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const { McpManager, stripBom } = require('./mcp-manager');
@@ -370,6 +371,133 @@ async function syncImageBridgeForInstance(instanceId) {
   await Promise.allSettled(targets.map((environment) => applyImageBridgeExtension(environment, { force: true })));
 }
 
+const recentCapturedCallbacks = new Map();
+
+function isLoopbackOAuthCallbackUrl(rawUrl) {
+  const text = String(rawUrl || '').trim();
+  if (!/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(text)) return false;
+  try {
+    const parsed = new URL(text);
+    const hasOAuthParam = ['code', 'error', 'token', 'id_token', 'access_token', 'state']
+      .some((k) => parsed.searchParams.has(k) || parsed.hash.includes(`${k}=`));
+    return hasOAuthParam || /callback/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function probeLocalTcpPort(port, timeoutMs = 180) {
+  return new Promise((resolve) => {
+    const numPort = Number(port) || 80;
+    const socket = new tcpNet.Socket();
+    let done = false;
+    const finish = (open) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+    socket.connect(numPort, '127.0.0.1');
+  });
+}
+
+function buildCapturedCallbackDataUrl(callbackUrl, homeUrl = DEFAULT_URL) {
+  const safeJsonUrl = JSON.stringify(String(callbackUrl || ''));
+  const safeHomeUrl = JSON.stringify(String(homeUrl || DEFAULT_URL));
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>认证回调网址已捕获</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#09111f;color:#eaf2ff;font-family:system-ui,-apple-system,sans-serif;padding:24px;box-sizing:border-box}
+.box{max-width:720px;width:100%;background:#101d33;border:1px solid #2b4570;border-radius:14px;padding:24px;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+h1{margin:0 0 8px;font-size:18px;color:#4ade80}
+p{margin:0 0 14px;font-size:13px;color:#a9c1e8;line-height:1.6}
+textarea{width:100%;box-sizing:border-box;background:#08101e;color:#93c5fd;border:1px solid #314f80;border-radius:10px;padding:12px;font-family:Consolas,monospace;font-size:13px;line-height:1.5;resize:vertical}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+button{padding:9px 16px;border-radius:8px;border:none;font-weight:600;font-size:13px;cursor:pointer}
+.pri{background:#2563eb;color:#fff}.sec{background:#1e2f4d;color:#eaf2ff;border:1px solid #35507f}
+</style></head><body><div class="box">
+<h1>✅ 认证跳转完成 · 已捕获并自动复制返回网址</h1>
+<p>检测到本地回调地址（端口未在本地监听），已为你完整拦截保留回调 URL 并自动复制到剪贴板，可直接粘贴回认证工具：</p>
+<textarea id="cb-url" rows="4" readonly></textarea>
+<div class="row">
+<button class="pri" id="copy-btn">📋 复制完整返回网址</button>
+<button class="sec" id="home-btn">↩ 返回站点首页</button>
+</div></div>
+<script>
+const url=${safeJsonUrl};const home=${safeHomeUrl};
+const box=document.getElementById('cb-url');box.value=url;box.focus();box.select();
+document.getElementById('copy-btn').onclick=async()=>{box.select();try{await navigator.clipboard.writeText(url);}catch{document.execCommand('copy');}document.getElementById('copy-btn').textContent='✅ 已复制到剪贴板';};
+document.getElementById('home-btn').onclick=()=>{location.href=home;};
+</script></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
+
+function attachOAuthLoopbackInterceptor(targetWin, environment) {
+  if (!targetWin || targetWin.isDestroyed()) return;
+
+  const handleCandidate = (event, candidateUrl, { fromFailLoad = false } = {}) => {
+    if (!isLoopbackOAuthCallbackUrl(candidateUrl)) return false;
+    const dedupKey = `${environment.id}|${candidateUrl}`;
+    const prevTs = recentCapturedCallbacks.get(dedupKey) || 0;
+    const isDuplicate = Date.now() - prevTs < 1500;
+    recentCapturedCallbacks.set(dedupKey, Date.now());
+
+    if (!isDuplicate) {
+      clipboard.writeText(String(candidateUrl));
+      const notifiedWaiter = imagePluginManager?.notifyCapturedCallbackUrl?.(environment.id, candidateUrl);
+      if (!notifiedWaiter && mainWindow && !mainWindow.isDestroyed()) {
+        const idx = environments.findIndex((item) => item.id === environment.id) + 1;
+        mainWindow.webContents.send('plugin:oauthCallbackCaptured', {
+          environmentId: environment.id,
+          environmentIndex: idx > 0 ? idx : 0,
+          environmentName: environment.name,
+          callbackUrl: candidateUrl,
+        });
+      }
+    }
+
+    if (fromFailLoad) {
+      if (!targetWin.isDestroyed()) {
+        targetWin.loadURL(buildCapturedCallbackDataUrl(candidateUrl, environment.baseUrl)).catch(() => {});
+      }
+      return true;
+    }
+
+    let port = 80;
+    try {
+      const parsed = new URL(candidateUrl);
+      port = Number(parsed.port) || 80;
+    } catch {
+      port = 80;
+    }
+
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    probeLocalTcpPort(port, 180).then((portOpen) => {
+      if (targetWin.isDestroyed()) return;
+      if (portOpen) {
+        fetch(candidateUrl).catch(() => {});
+      }
+      targetWin.loadURL(buildCapturedCallbackDataUrl(candidateUrl, environment.baseUrl)).catch(() => {});
+    });
+    return true;
+  };
+
+  targetWin.webContents.on('will-redirect', (event, url) => {
+    handleCandidate(event, url);
+  });
+  targetWin.webContents.on('will-navigate', (event, url) => {
+    handleCandidate(event, url);
+  });
+  targetWin.webContents.on('did-fail-load', (_event, _errCode, _errDesc, validatedURL) => {
+    handleCandidate(null, validatedURL, { fromFailLoad: true });
+  });
+}
+
 function configureChildWindow(child, environment) {
   if (!environmentWindows.has(environment.id)) environmentWindows.set(environment.id, new Set());
   environmentWindows.get(environment.id).add(child);
@@ -389,8 +517,12 @@ function configureChildWindow(child, environment) {
     const childRegion = regionAlignManager.effectiveRegionForEnvironment(environment, regionAlignManager.envStatus.get(environment.id));
     regionAlignManager.applyCdpRegionToWebContents(child.webContents, childRegion, childUa).catch(() => {});
   }
+  attachOAuthLoopbackInterceptor(child, environment);
   child.webContents.on('will-navigate', (event, url) => {
-    if (url !== 'about:blank' && !url.startsWith('https://')) event.preventDefault();
+    if (isLoopbackOAuthCallbackUrl(url)) return;
+    if (url !== 'about:blank' && !url.startsWith('https://') && !url.startsWith('data:text/html')) {
+      event.preventDefault();
+    }
   });
   child.webContents.setWindowOpenHandler(({ url }) => securePopupOptions(url, environment));
   child.webContents.on('did-create-window', (nested) => configureChildWindow(nested, environment));
@@ -465,6 +597,7 @@ async function openEnvironment(id) {
   }
   win.webContents.setWindowOpenHandler(({ url }) => securePopupOptions(url, environment));
   win.webContents.on('did-create-window', (child) => configureChildWindow(child, environment));
+  attachOAuthLoopbackInterceptor(win, environment);
   keepChatGptManager?.attachWindowAutoInject(win, environment.id);
   remoteAuthManager?.attachEnvironmentSessionWatcher(environment, win);
   win.on('close', () => {
