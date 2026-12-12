@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<meta name="description" content="GPT Set 是一款 Windows 多账号工作台。独立保存不同 ChatGPT 账号的网站数据，按项目分组，快速切换窗口。免费下载 0.5.0 工作区版，查看中文入门教程。">
+<title>GPT Set ｜ Windows 多账号工作台</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="media/mark.png">
+<style>*{box-sizing:border-box}
+:root{--ink:#14151a;--gray:#60636c;--blue:#006ce0;--divider:#dcdfe5;font:16px/1.52 -apple-system,BlinkMacSystemFont,"SF Pro Display","PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;color:var(--ink);background:white;scroll-behavior:smooth;scroll-padding-top:68px;-webkit-font-smoothing:antialiased}
+body,h1,h2,h3,p{margin:0}
+body:has(dialog[open]){overflow:hidden}
+a{color:var(--blue);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:4px}
+button{cursor:pointer;font:inherit;padding:0;border:0;color:inherit;background:transparent}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #4395ee;outline-offset:5px;border-radius:7px}
+[hidden],.small{display:none!important}
+img{display:block;max-width:100%;height:auto}
+svg{display:inline-block;vertical-align:middle;fill:currentColor;width:1.22em;height:1.22em;flex:none}
+.symbols{position:absolute;width:0;height:0;overflow:hidden}
+.wrap{width:min(1140px,89%);margin-inline:auto}
+header{height:68px;position:sticky;inset:0 0 auto;z-index:20;background:#fffc;backdrop-filter:saturate(170%) blur(24px);border-bottom:1px solid #1d1d1f15}
+nav,.brand,.links,.actions,.pill,.watch,.more,.guide-head,.legal,.options{display:flex;align-items:center}
+nav{height:100%;gap:35px}
+.brand{margin-right:auto;gap:10px;color:#11131b;font:700 23px/1.25 "Segoe UI",Arial,sans-serif;letter-spacing:-.9px}
+.brand:hover{text-decoration:none}
+.brand img{width:33px;height:33px}
+.links{gap:34px}
+.links a{font-size:.91rem;color:#363940;font-weight:500;transition:color .2s}
+.links a:hover,.links a.active{color:var(--blue);text-decoration:none}
+.pill{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:#0674e7;color:#fff;line-height:1.3;font-weight:500;font-size:1.125rem;border-radius:60px;padding:16px 28px;transition:background .2s,transform .2s,box-shadow .2s}
+.pill:hover{background:#057cf7;box-shadow:0 8px 26px #0074ee21;text-decoration:none}
+.pill:active,.watch:active{transform:scale(.98)}
+.mini{font-size:.91rem;padding:8px 21px;background:#006fdf}
+#hamburger{display:none}
+.hero{position:relative;isolation:isolate;overflow:hidden;text-align:center;padding:clamp(45px,4.1vw,69px) 0 76px}
+.sky{position:absolute;inset:0 0 0;z-index:-1;background:url(media/silk.svg) center 0/100% 100% no-repeat}
+.appmark{margin:0 auto;width:clamp(84px,6.85vw,108px);filter:drop-shadow(0 10px 15px #266cec28)}
+h1{font-size:clamp(3.25rem,5.4vw,5.35rem);line-height:1.26;font-weight:720;letter-spacing:-.055em;margin:22px auto 0;padding-left:.42em}
+h1 span{color:#2360ef;background:linear-gradient(102deg,#087cf0 0%,#295ff2 48%,#7056f4 97%);background-clip:text;-webkit-text-fill-color:transparent}
+.intro p{margin:16px auto 0;color:#555a68;font-size:clamp(1.125rem,1.55vw,1.41rem);letter-spacing:-.017em;line-height:1.55}
+.actions{gap:32px;justify-content:center;margin:29px 0 14px}
+.watch{padding:12px 0;line-height:1.3;gap:8px;color:#0069cf;font-size:1.125rem;font-weight:500;transition:color .2s}
+.watch svg{width:25px;height:25px}
+.watch:hover{color:#044795}
+.spec{color:#5c6677;font-size:.91rem;letter-spacing:.005em}
+.spec em{font-style:normal;margin:0 6px}
+.workspace{width:min(1000px,76%);margin:51px auto 0;display:flex;flex-direction:column;align-items:center}
+.product{display:block;width:100%;cursor:zoom-in;text-align:left;border-radius:19px;outline:1px solid #1e365718;box-shadow:0 42px 80px -22px #17346a4d,0 13px 38px -6px #2246842e,0 0 0 6px #ffffff78}
+.product img{width:100%;border-radius:inherit;transition:opacity .18s;aspect-ratio:1893/1197}
+.product img.switching{opacity:.52}
+.views{display:flex;gap:4px;background:#f4f5f8cc;box-shadow:0 0 0 1px #292d4210;border-radius:50px;padding:5px;margin:40px auto 0;backdrop-filter:blur(12px)}
+.views button{border-radius:35px;padding:9px 25px;font-size:.94rem;color:#4c515b;font-weight:500;transition:.18s}
+.views button[aria-pressed=true]{color:var(--ink);background:white;box-shadow:0 1px 6px #10245723}
+.views button:hover{color:var(--blue)}
+h2{font-size:clamp(2.5rem,4.1vw,4rem);font-weight:700;line-height:1.22;letter-spacing:-.048em}
+.feature-section{padding:103px 0 129px;background:#f5f6f8}
+.feature-layout{margin-top:58px;display:grid;grid-template-columns:minmax(268px,30%) 1fr;gap:6.5%;align-items:center}
+.choices{display:grid}
+.choice{border-bottom:1px solid #1e223027}
+.choice:last-child{border-bottom:none}
+.choice button,summary{display:flex;align-items:center;justify-content:space-between;width:100%;text-align:left;gap:12px;font-weight:600;font-size:clamp(1.12rem,1.45vw,1.42rem);letter-spacing:-.02em;padding:24px 0}
+.choice button::after,summary::after{content:'';width:15px;height:15px;flex:none;background:linear-gradient(currentColor,currentColor) center/100% 2px no-repeat,linear-gradient(currentColor,currentColor) center/2px 100% no-repeat;color:#656a76;margin-right:4px}
+.choice button:hover,.choice button[aria-expanded=true]{color:var(--blue)}
+.choice button[aria-expanded=true]::after,details[open] summary::after{background-size:100% 2px,2px 0;color:var(--blue)}
+.choice p{font-size:1.04rem;line-height:1.78;color:#565c68;padding:0 1.3em 24px 0;margin-top:-9px}
+kbd{font:500 1rem "Segoe UI",Arial,sans-serif;color:var(--ink)}
+.feature-art{align-self:stretch;display:grid;align-items:center;position:relative;background:linear-gradient(127deg,#d2e9ff,#c5d3ff 58%,#e4dbff);border-radius:34px;overflow:hidden;padding:8% 6.3%}
+.feature-art .product{border-radius:13px;box-shadow:0 26px 52px -15px #112d6a55,0 3px 18px #183c7914}
+.guide{background:#0c0d13;color:#fff;padding:114px 0 103px}
+.guide-head{justify-content:space-between;margin-bottom:50px;align-items:baseline;gap:20px}
+.guide-head a{color:#97c9ff;font-size:1.04rem}
+.guide-head a span{font-size:.79rem;border-radius:5px;letter-spacing:.03em;padding:3px 6px;border:1px solid #72ace565;margin-left:8px}
+.cinema{aspect-ratio:16/9;background:black;position:relative;overflow:hidden;border-radius:28px;outline:1px solid #ffffff1f;scroll-margin-top:20px}
+video,#poster{position:absolute;inset:0;width:100%;height:100%;display:block}
+#poster{background:radial-gradient(ellipse at 15% 50%,#5e9fff 0%,transparent 61%),radial-gradient(ellipse at 76% 98%,#7823da,transparent 62%),linear-gradient(140deg,#314cb1,#101327);overflow:hidden;display:grid;place-items:center}
+#poster img{width:82%;border-radius:16px;box-shadow:0 22px 55px 15px #0f153a66;transform:translateY(13%);transition:transform .5s}
+#poster::after{content:'';position:absolute;inset:0;background:linear-gradient(0deg,#0b10218a,#0b0d130c)}
+.playbutton{position:absolute;display:grid;place-items:center;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);width:94px;height:94px;background:#fff;color:#151728;box-shadow:0 3px 34px #101a3344;border-radius:50%;transition:scale .22s;transform-origin:0 0}
+.playbutton svg{width:43%;height:43%}
+#poster:hover .playbutton{scale:1.07}
+#poster:hover img{transform:translateY(11%)}
+.duration{position:absolute;right:24px;bottom:23px;font:600 .97rem "Segoe UI",sans-serif;z-index:1;background:#111423bf;border-radius:6px;padding:5px 10px}
+.chapters{display:grid;grid-template-columns:repeat(7,1fr);gap:11px;margin-top:28px}
+.chapters button{padding:16px 2px 6px;border-top:2px solid #42424b;color:#efeff2;font-size:1rem;text-align:left;font-weight:500}
+.chapters small{font-size:.88rem;color:#abb2c4;display:block;margin-bottom:3px;font-variant-numeric:tabular-nums}
+.chapters button:hover,.chapters button.current{color:#8cbaff;border-color:#70a6ff}
+#videoError{color:#ffddd1;margin-top:16px}
+.faq{padding:112px 0 130px}
+.faq .wrap{max-width:940px}
+.faq h2{margin:0 0 44px}
+details{border-top:1px solid var(--divider)}
+details:last-child{border-bottom:1px solid var(--divider)}
+summary{cursor:pointer;list-style:none;font-size:clamp(1.125rem,1.58vw,1.46rem);padding:27px 3px}
+summary::-webkit-details-marker{display:none}
+details p{font-size:1.0625rem;color:#50525b;line-height:1.82;margin:-3px 0 26px;max-width:810px}
+.download{text-align:center;padding:85px 20px;background:linear-gradient(155deg,#f0f8ff,#e9eeff 56%,#faf6ff)}
+.download img{margin:0 auto 23px;filter:drop-shadow(0 8px 14px #266cec28)}
+.download h2{margin:0 auto 32px;padding-left:.38em}
+.download .spec{margin:15px auto 27px}
+.more{font-size:.94rem;justify-content:center;gap:24px}
+footer{padding:28px 0 38px;color:#646973;background:#f7f8fa;font-size:.86rem;line-height:1.65}
+.legal{margin-top:15px;border-top:1px solid #d7dae1;padding-top:14px;gap:22px;flex-wrap:wrap}
+.legal span{margin-right:auto}
+.legal a{color:#494e59}
+dialog{padding:0;border:0;border-radius:25px;color:var(--ink);max-width:94vw;max-height:93dvh;box-shadow:0 22px 82px #02061e55}
+dialog::backdrop{background:#0c10247a;backdrop-filter:blur(8px)}
+.close{position:absolute;right:16px;top:16px;display:grid;place-items:center;width:36px;height:36px;background:#eff0f5;z-index:3;border-radius:50%;color:#3e414b}
+.close:hover{background:#dce0ec}
+#zoom{border-radius:13px;overflow:visible;background:none}
+#zoom::backdrop{background:#050821be}
+#zoom .close{top:-44px;right:0}
+#zoom>div{overflow:auto;max-width:95vw;border-radius:13px}
+#big{width:min(94vw,130dvh);min-width:750px}
+#transfer{width:455px;padding:34px;text-align:left;background:white}
+#transfer h3{font-size:1.7rem;margin:13px 0 5px}
+#transfer p{font-size:.97rem;line-height:1.6;color:#4d5667}
+#transfer .file-name{font-size:.93rem}
+#transfer progress{height:10px;display:block;width:100%;margin:24px 0 11px;border:0;accent-color:var(--blue)}
+#transfer progress::-webkit-progress-bar{border-radius:10px;background:#e3ebf7}
+#transfer progress::-webkit-progress-value{border-radius:10px;background:var(--blue)}
+#transfer .fine{font-size:.875rem;margin-top:22px}
+#transfer .fine a{margin:0 3px}
+.options{justify-content:flex-end;margin-top:24px;gap:10px}
+.options .pill,.options .plain{font-size:1rem;padding:11px 20px;border-radius:30px}
+.plain{background:#eceef5}
+@media(max-width:1060px){
+ .workspace{width:84%}.feature-layout{gap:4%}.feature-art{padding:4%}
+ .choice button{padding-block:19px}.choice p{font-size:1rem;padding-right:0}
+ .links{gap:25px}.hero{padding-top:49px}.sky{background-size:124% 100%}
+}
+@media(max-width:780px){
+ :root{scroll-padding-top:58px}
+ header{height:58px}nav{gap:16px}.brand{font-size:21px;gap:8px}.brand img{width:29px;height:29px}
+ .mini{padding:7px 18px;font-size:.875rem}
+ #hamburger{display:grid;gap:6px;place-content:center;width:27px;height:40px}
+ #hamburger i{height:1.5px;width:20px;background:#292932;transition:.2s}
+ #hamburger[aria-expanded=true] i:first-child{transform:translateY(3.75px) rotate(45deg)}
+ #hamburger[aria-expanded=true] i+i{transform:translateY(-3.75px) rotate(-45deg)}
+ .links{display:none;position:absolute;top:57px;left:0;right:0;padding:12px 6% 23px;box-shadow:0 22px 30px #18274713;background:white}
+ .links.open{display:grid;gap:0}.links a{padding:12px 0;font-size:1rem}
+ .appmark{width:78px}h1{font-size:clamp(2.34rem,7.25vw,3.5rem)}.intro p{font-size:1.05rem}.sky{background-size:136% 93%;background-position:center bottom}
+ .hero{padding:47px 0 58px}.workspace{width:89%;margin-top:44px}.actions{margin-top:24px;gap:22px}
+ .pill:not(.mini),.watch{font-size:1rem}.pill:not(.mini){padding:14px 22px}.spec{font-size:.83rem}.spec em{margin:0 3px}
+ .views{margin-top:30px;padding:4px}.views button{font-size:.9rem;padding:7px 20px}
+ .feature-section,.guide,.faq{padding:70px 0}.feature-layout{grid-template-columns:1fr;gap:23px;margin-top:28px}.feature-art{grid-row:1;padding:7%;border-radius:23px}
+ .choice button,summary{font-size:1.14rem;padding:21px 0}.choice p,details p{font-size:1rem}
+ .guide-head{margin-bottom:27px;flex-wrap:wrap;gap:12px}.guide-head a{font-size:.93rem}
+ .chapters{grid-template-columns:repeat(4,1fr);gap:13px 8px;margin-top:19px}.chapters button{font-size:.92rem;padding-top:10px}
+ .faq h2{margin-bottom:28px}.download{padding:63px 15px}.download img{width:73px}
+ .cinema{border-radius:18px}.playbutton{width:65px;height:65px}.legal{gap:10px 16px}.legal span{width:100%}
+ .duration{right:12px;bottom:12px;font-size:.81rem}
+}
+@media(max-width:600px){
+ .small{display:block!important}
+ .brand{letter-spacing:-.6px}
+ .hero{padding-top:40px}
+ h1{font-size:clamp(2.65rem,11.2vw,3.55rem);line-height:1.16;margin-top:19px;padding-left:.7em}
+ h1 span{display:block}
+ .intro p{margin-top:17px;font-size:clamp(.94rem,3.85vw,1.1rem);line-height:1.67;letter-spacing:-.028em}
+ .actions{gap:18px;margin-top:24px}
+ .actions .pill{padding:14px 19px;font-size:.97rem}
+ .watch{gap:5px;font-size:.96rem}.watch svg{width:20px;height:20px}
+ .sky{background-position:50% bottom;background-size:160% 82%}
+ .workspace{width:90%;margin-top:41px}
+ .product,.feature-art .product{border-radius:9px;box-shadow:0 12px 31px #17346a36,0 0 0 3px #ffffff75}
+ .views{margin-top:25px}
+ .views button{padding-inline:18px}
+ h2{font-size:clamp(2rem,8.6vw,2.75rem);line-height:1.23}
+ .intro .spec{font-size:.79rem}
+ .more{font-size:.88rem;gap:16px}
+ .legal{font-size:.82rem}
+ .chapters button{font-size:.88rem}.chapters small{font-size:.81rem}
+ #transfer{padding:26px}
+ #big{min-width:780px}
+}
+@media(max-width:355px){.actions{gap:11px}.actions .pill,.watch{font-size:.89rem}.actions .pill{padding-inline:14px}.chapters{grid-template-columns:repeat(3,1fr)}}
+@media(prefers-reduced-motion:reduce){*,html:root{scroll-behavior:auto;transition:none!important}}
+</style>
+<link rel="preload" as="image" href="media/hero.png">
+
+</head>
+<body id="overview">
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="win" viewBox="0 0 24 24"><path d="M1.8 1.8h9.5v9.5H1.8zm10.9 0h9.5v9.5h-9.5zM1.8 12.7h9.5v9.5H1.8zm10.9 0h9.5v9.5h-9.5z"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.65"/><path d="M10 7.9c-.4-.25-.86.04-.86.5v7.2c0 .46.46.75.86.5l6-3.6a.58.58 0 0 0 0-1z"/></symbol>
+<symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</svg>
+<header>
+<nav class="wrap" aria-label="主导航">
+<a class="brand" href="#overview"><img src="mark.svg" width="36" height="36" alt="">GPT Set</a>
+<div class="links" id="links"><a href="#overview">概览</a><a href="#features">功能</a><a href="#guide">使用教程</a><a href="#faq">常见问题</a></div>
+<a class="pill mini" href="downloads/GPT-Set-0.5.0-win-x64.zip" download>下载</a>
+<button id="hamburger" aria-label="导航菜单" aria-controls="links" aria-expanded="false"><i></i><i></i></button>
+</nav>
+</header>
+<main>
+<section class="hero" aria-labelledby="lead">
+<div class="sky"></div>
+<div class="intro wrap">
+<img class="appmark" src="mark.svg" width="102" height="102" alt="GPT Set 工作区版">
+<h1 id="lead">多个账号，<span>一个工作台。</span></h1>
+<p>在 Windows 上独立登录多个 ChatGPT 账号，<br class="small">按项目分组，随时切换。</p>
+<div class="actions">
+<a class="pill" href="downloads/GPT-Set-0.5.0-win-x64.zip" download><svg><use href="#win"/></svg>下载 Windows 版</a>
+<button class="watch" data-play="0"><svg><use href="#play"/></svg>观看教程</button>
+</div>
+<div class="spec">0.5.0 工作区版 <em>·</em> Windows 10 / 11 x64 <em>·</em> 免安装</div>
+</div>
+<div class="workspace">
+<button class="product" data-enlarge="heroImage" aria-label="放大查看工作台截图"><img id="heroImage" src="media/hero.png" width="1893" height="1197" alt="GPT Set 工作台，六个示例环境按工作、学习和创作分组"></button>
+<div class="views" role="group" aria-label="预览工作台">
+<button aria-pressed="true" data-look="hero">浅色</button>
+<button aria-pressed="false" data-look="dark">深色</button>
+<button aria-pressed="false" data-look="listClean">列表</button>
+</div>
+</div>
+</section>
+<section class="feature-section" id="features">
+<div class="wrap">
+<h2>从一个项目，<br class="small">切换到下一个。</h2>
+<div class="feature-layout">
+<div class="choices" aria-label="查看功能演示">
+<div class="choice"><button data-feature="submit" aria-expanded="true" aria-controls="desc1">独立登录，分开使用</button><p id="desc1">给工作、学习和创作分别建一个环境。每个环境独立保存网站数据，切换账号时不用先退出另一个。</p></div>
+<div class="choice"><button data-feature="keyword1" aria-expanded="false" aria-controls="desc2">更快找到一个窗口</button><p id="desc2" hidden>按 <kbd>Ctrl</kbd> + <kbd>K</kbd> 输入名称、分组或域名。按回车打开第一个匹配环境。已经打开的窗口会直接回到眼前。</p></div>
+<div class="choice"><button data-feature="promptsClean" aria-expanded="false" aria-controls="desc3">让好用的提示词留在手边</button><p id="desc3" hidden>把常用指令存进本机的提示词库。无论在哪个账号里写作、整理会议记录或比较方案，都可以复制后粘贴使用。</p></div>
+<div class="choice"><button data-feature="settings" aria-expanded="false" aria-controls="desc4">带走配置，保留原版</button><p id="desc4" hidden>从旧版导入本地环境，或导出配置换一台电脑。导入创建新环境，不覆盖原有数据。请在目标设备重新登录。</p></div>
+</div>
+<div class="feature-art">
+<button class="product" data-enlarge="featureImage" aria-label="放大查看功能截图"><img loading="lazy" id="featureImage" width="1893" height="1197" src="media/submit.png" alt="新建环境，选择分组、图标和颜色"></button>
+</div>
+</div>
+</div>
+</section>
+<section class="guide" id="guide">
+<div class="wrap">
+<div class="guide-head">
+<h2>96 秒，轻松上手。</h2>
+<a href="media/GPT-Set-0.5.0-Tutorial-ZH.mp4" download>下载中文教程 <span>MP4</span></a>
+</div>
+<div class="cinema" id="cinema">
+<video id="video" controls preload="none" playsinline aria-label="GPT Set 0.5.0 中文使用教程，含旁白和中文字幕" poster="media/hero.png" src="media/GPT-Set-0.5.0-Tutorial-ZH.mp4"></video>
+<button id="poster" data-play="0" aria-label="播放教程">
+<img src="media/dark.png" loading="lazy" width="1893" height="1197" alt="">
+<span class="playbutton"><svg viewBox="0 0 32 32"><path d="M9 6a2 2 0 0 1 3-1.7l17 10a2 2 0 0 1 0 3.4l-17 10A2 2 0 0 1 9 26Z"/></svg></span>
+<span class="duration">01:36</span>
+</button>
+</div>
+<div class="chapters" aria-label="选择视频章节">
+<button data-play="8.87"><small>00:09</small>解压启动</button>
+<button data-play="17.57"><small>00:18</small>新建环境</button>
+<button data-play="33.4"><small>00:33</small>登录切换</button>
+<button data-play="47.7"><small>00:48</small>查找分组</button>
+<button data-play="63.13"><small>01:03</small>提示词库</button>
+<button data-play="71.37"><small>01:11</small>归档恢复</button>
+<button data-play="81.1"><small>01:21</small>迁移配置</button>
+</div>
+<p id="videoError" role="status" hidden>此浏览器无法播放视频。可通过上方链接下载 MP4。</p>
+</div>
+</section>
+<section class="faq" id="faq">
+<div class="wrap">
+<h2>常见问题</h2>
+<details><summary>下载后怎么运行？</summary><p>需要 Windows 10 或 11 的 64 位电脑。将 ZIP 完整解压到新文件夹，双击 <strong>GPT Set.exe</strong> 即可。保留同目录中的文件，无需单独安装 Node.js。此版本未做代码签名，请核对来源和 <a download href="downloads/GPT-Set-0.5.0-win-x64.zip.sha256">SHA-256 校验值</a>。</p></details>
+<details><summary>每个环境里都要登录吗？</summary><p>新建环境后，请在相应网站亲自登录。各环境分别保存网站数据。登录是否过期由服务商决定。归档会保留本机数据，清空网站数据则需要重新登录。</p></details>
+<details><summary>0.4.1 的本地环境怎么迁移？</summary><p>先退出旧版，保留原目录。打开新版「设置」，选择「从旧版导入」或「导入配置」。导入操作会新建环境，不包含会话、提示词或密钥。请核对各站点网址后重新登录。重复导入会产生副本。</p></details>
+<details><summary>工作区版包含哪些功能？</summary><p>本版聚焦 Windows 本地环境、分组收藏、提示词和本地 MCP 管理。未包含远端账号、登录凭据迁移或导出、插件市场、网页增强、独立代理及公网隧道。Android 客户端和远端服务未随本版更新。</p></details>
+<details><summary>本地 MCP 需要一直开着吗？</summary><p>无需常开。只有在需要让可信的本机 MCP 客户端读写文件时才启动。选择专用文件夹并保管好访问密钥。服务监听本机地址，退出应用会停止由它启动的服务。</p></details>
+</div>
+</section>
+<section class="download" id="download">
+<img loading="lazy" src="mark.svg" width="88" height="88" alt="">
+<h2>从第一个环境开始。</h2>
+<a class="pill" href="downloads/GPT-Set-0.5.0-win-x64.zip" download><svg><use href="#win"/></svg>下载 Windows 版</a>
+<p class="spec">GPT Set 0.5.0 <em>·</em> Windows x64 <em>·</em> ZIP 158.6 MiB</p>
+<div class="more"><a href="downloads/GPT-Set-0.5.0-source.zip" download>下载本版源码</a><a href="downloads/QUICKSTART.txt" download>快速开始</a><a href="downloads/GPT-Set-0.5.0-win-x64.zip.sha256" download>校验文件</a></div>
+</section>
+</main>
+<footer><div class="wrap"><div>GPT Set 由社区独立开发，与 OpenAI 或 Apple 无隶属关系。截图和教程使用示例数据，旁白由语音合成生成。</div>
+<div class="legal"><span>© 2026 xieguu</span><a href="LICENSE.txt">MIT 许可</a><a href="LICENSE-lucide.txt">图标许可</a><a href="LICENSE-MeloTTS.txt">旁白模型许可</a><a href="https://github.com/xieguu/gpt-set" target="_blank" rel="noopener noreferrer">GitHub 原项目</a></div></div></footer>
+<dialog id="zoom" aria-label="放大预览"><button class="close" data-close aria-label="关闭预览"><svg><use href="#cross"/></svg></button><div><img alt="界面预览" id="big"></div></dialog>
+
+<script>'use strict';
+const one = s => document.querySelector(s);
+const all = s => Array.from(document.querySelectorAll(s));
+const nav = one('#links'), menu = one('#hamburger');
+function toggleMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  nav.classList.toggle('open',open);
+}
+menu.onclick = () => toggleMenu(!nav.classList.contains('open'));
+document.addEventListener('click', event => {
+  if (!event.target.closest('#hamburger')) toggleMenu(false);
+});
+document.addEventListener('keydown', e => { if(e.key==='Escape') toggleMenu(false); });
+const anchors=all('#links a');
+function trackSection() {
+  const current = anchors.filter(a => one(a.hash).getBoundingClientRect().top < innerHeight*.28).pop() || anchors[0];
+  anchors.forEach(a => a.classList.toggle('active',a===current));
+}
+window.addEventListener('scroll',trackSection,{passive:true});
+trackSection();
+const descriptions = {
+  hero:'浅色工作台中的六个示例环境', dark:'深色工作台中的六个示例环境', listClean:'列表模式下的示例环境',
+  submit:'新建环境，输入名称和分组，选择图标和颜色', keyword1:'按「创作」关键词筛选出两个环境',
+  promptsClean:'提示词库中的会议、写作和方案对比示例',settings:'设置中的外观、导入与导出操作'
+};
+function loadShot(target,name) {
+  target.dataset.current=name;
+  const next=new Image();
+  next.onload=()=>{
+    if (target.dataset.current!==name) return;
+    target.src=next.src;
+    target.alt=descriptions[name];
+    if(!matchMedia('(prefers-reduced-motion:reduce)').matches)
+      target.animate([{opacity:.65},{opacity:1}],{duration:230});
+  };
+  next.src='media/'+name+'.png';
+}
+all('[data-look]').forEach(b=>b.onclick=()=>{
+  all('[data-look]').forEach(node=>node.setAttribute('aria-pressed',String(node===b)));
+  loadShot(one('#heroImage'),b.dataset.look);
+});
+all('[data-feature]').forEach(b=>b.onclick=()=>{
+  for (const node of all('[data-feature]')) {
+    node.setAttribute('aria-expanded',String(node===b));
+    document.getElementById(node.getAttribute('aria-controls')).hidden=node!==b;
+  }
+  loadShot(one('#featureImage'),b.dataset.feature);
+});
+const zoom=one('#zoom'), big=one('#big');
+all('[data-enlarge]').forEach(button=>button.onclick=()=>{
+  const target=document.getElementById(button.dataset.enlarge);
+  big.src=target.src;
+  big.alt=target.alt;
+  zoom.showModal();
+  big.parentElement.scrollLeft=0;
+});
+all('dialog').forEach(d=>{
+  d.querySelector('[data-close]').onclick=()=>d.close();
+  d.addEventListener('click',e=>{
+    const r=d.getBoundingClientRect();
+    if(e.target===d && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) d.close();
+  });
+});
+const video=one('#video'),poster=one('#poster'),chapters=all('.chapters button');
+all('[data-play]').forEach(button=>button.onclick=async()=>{
+  poster.hidden=true;
+  one('#videoError').hidden=true;
+  const cinema=one('#cinema');
+  if (button.closest('.hero') || cinema.getBoundingClientRect().top<64)
+    cinema.scrollIntoView({block:'center'});
+  video.currentTime=Number(button.dataset.play);
+  try { await video.play(); }
+  catch(e) { if (e.name !== 'AbortError') one('#videoError').hidden=false; }
+});
+video.addEventListener('timeupdate',()=>{
+  const current=chapters.filter(b=>+b.dataset.play<=video.currentTime+.15).pop();
+  chapters.forEach(b=>b.classList.toggle('current',b===current));
+});
+video.addEventListener('ended',()=>{poster.hidden=false;chapters.forEach(b=>b.classList.remove('current'));});
+</script>
+</body></html>
