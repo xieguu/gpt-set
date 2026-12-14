@@ -20,8 +20,8 @@ android {
         applicationId = "com.xieguu.gptset"
         minSdk = 26
         targetSdk = 36
-        versionCode = 401
-        versionName = "0.4.1"
+        versionCode = 402
+        versionName = "0.4.2"
     }
 
     signingConfigs {

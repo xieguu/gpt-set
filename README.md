@@ -11,7 +11,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/github/license/xieguu/gpt-set)](LICENSE)
 
-[下载发布版](https://github.com/xieguu/gpt-set/releases) · [问题反馈](https://github.com/xieguu/gpt-set/issues) · [架构设计](设计说明.md)
+[下载发布版](https://github.com/xieguu/gpt-set/releases) · [问题反馈](https://github.com/xieguu/gpt-set/issues) · [插件开发规范](docs/插件开发规范与接口文档.md) · [AI 代理指南](AGENTS.md) · [早期设计稿](设计说明.md)
 
 </div>
 
@@ -151,10 +151,10 @@ npm test
 npm run dist:win
 ```
 
-产物位于 `client\dist\GPT-Set-0.4.1-win-x64.zip`。发布前可生成校验值：
+产物位于 `client\dist\GPT-Set-0.4.2-win-x64.zip`。发布前可生成校验值：
 
 ```powershell
-Get-FileHash .\client\dist\GPT-Set-0.4.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\client\dist\GPT-Set-0.4.2-win-x64.zip -Algorithm SHA256
 ```
 
 ## 项目结构 📁
@@ -173,7 +173,10 @@ local-mcp-server/                Streamable HTTP 本地文件 MCP 服务
 remote-account-server/           零依赖 AES-256-GCM 加密远端账号 API 服务（支持直接运行或 Docker 部署）
 android/                         原生 Kotlin Android 客户端（本地/远端双标签、Cookie 免密登录、KeepChatGPT 增强）
 chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
-设计说明.md                       架构设计文档
+docs/插件开发规范与接口文档.md   插件包 Schema、内置引擎与 IPC/HTTP 接口规范
+docs/ai-reference.md             面向 AI 代理的深度子系统参考手册
+AGENTS.md                        面向 AI 代理的项目总控入口文档
+设计说明.md                       早期架构设计稿（历史参考）
 ```
 
 ## 数据与安全 🔐
@@ -209,7 +212,7 @@ npm test --prefix local-mcp-server
 npm run test:integration --prefix client
 ```
 
-单元测试（共 61 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫、多格式 IP 地理接口解析与 CDP 原生时区/语言对齐，以及远端账号 API 静态加密存储、双凭证（完整 Cookie / SessionToken）拉取登录与关闭窗口自动回传。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
+单元测试（客户端 63 项 + 远端服务 1 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫、多格式 IP 地理接口解析与 CDP 原生时区/语言对齐，以及远端账号 API 静态加密存储、双凭证（完整 Cookie / SessionToken）拉取登录与关闭窗口自动回传。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
 
 ## License
 

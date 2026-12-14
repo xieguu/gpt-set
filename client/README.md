@@ -11,7 +11,7 @@ npm start
 
 依赖安装完成后，也可直接双击仓库根目录的 `start-gpt-set.bat` 启动桌面客户端。主界面支持 **「💻 本地账号」** 与 **「☁️ 远端账号」** 双标签页，分别用于启用本地隔离环境与连接远端服务器提供的账号。
 
-## 构建 Windows 便携版
+## 构建 Windows 免安装 ZIP 版
 
 需要 Windows x64、Node.js 20 或更高版本以及 npm：
 
@@ -25,11 +25,11 @@ npm run dist:win
 输出文件：
 
 ```text
-dist\GPT-Set-0.1.0-portable.exe
+dist\GPT-Set-0.4.2-win-x64.zip
 dist\chatgpt-image-bridge-extension\
 ```
 
-该 EXE 无需安装 Node.js 或 npm，复制到普通目录后双击即可运行。建议将 EXE 与 `chatgpt-image-bridge-extension` 目录一起复制，主界面的“打开图片桥接扩展”会直接打开 EXE 同级的该目录，不再指向系统临时缓存。它是“程序便携”，用户数据仍保存在 `%APPDATA%\gpt-set-client`。升级时先完全退出旧版，然后替换 EXE 和扩展目录；如需保留或迁移账号会话，请备份整个 `%APPDATA%\gpt-set-client` 目录。
+该压缩包解压后无需安装 Node.js 或 npm，直接运行目录内的 `GPT Set.exe` 即可。它是“程序免安装”，用户数据仍保存在 `%APPDATA%\gpt-set-client`。升级时先完全退出旧版，再用新版解压文件覆盖旧目录；如需保留或迁移账号会话，请备份整个 `%APPDATA%\gpt-set-client` 目录。
 
 同一台电脑只运行一个 GPT Set 主程序。浏览器环境和 MCP 实例的多开由主程序内部管理。
 

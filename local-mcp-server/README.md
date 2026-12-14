@@ -8,6 +8,8 @@
 - `read_file`：读取文本；读取图片时返回给 ChatGPT
 - `write_text`：新建或覆盖文本
 - `write_image`：保存 Base64 图片
+- `save_image_from_url`：拉取公开 HTTPS 图片并保存到工作区
+- `list_captured_images` / `save_captured_image`：查看并将扩展捕获的 ChatGPT 图片从 `.chatgpt-image-inbox/` 移存到目标路径
 - `create_directory`、`move_path`、`delete_path`、`get_file_info`
 
 所有路径必须相对于 `WORKSPACE_ROOT`；符号链接、绝对路径和越界路径都会拒绝。

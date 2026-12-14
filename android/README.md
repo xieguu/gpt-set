@@ -23,6 +23,6 @@
    ```
 2. 执行编译：
    ```powershell
-   gradle -p D:\AGY\gpt-set\android assembleRelease --no-daemon
+   gradle -p android assembleRelease --no-daemon
    ```
 3. 产物位于 `android\app\build\outputs\apk\release\app-release.apk`。
