@@ -10,17 +10,16 @@
 | `local-mcp-server/` | ESM (`"type": "module"`) · Node 20+ | 固定目录文件读写与图片捕获的 Streamable HTTP MCP 服务 |
 | `remote-account-server/` | CommonJS · Node 20+ **零第三方依赖** | AES-256-GCM 加密远端账号 API 与内置 Web 管理台 |
 | `chatgpt-image-bridge-extension/` | Chrome Extension MV3 | 捕获 ChatGPT 生成图片并投递到本地 MCP `/bridge/capture` |
-| `android/` | Kotlin · Android WebView + Gradle | 移动端多账号隔离与远端同步客户端 |
 | `marketplace/` | JSON 静态注册表 | 官方在线插件商店 `registry.json` 与 `.plugin.json` |
 
 ## 必守不变量与关键约束
 
+- **发布范围**：后续版本仅维护并更新 Windows 桌面端（`client/`）及配套服务端/扩展（不再维护 Android 端）。
 - **零依赖边界**：`remote-account-server/` 保持仅使用 Node.js 20+ 内置模块；改动该目录时严禁引入 `dependencies`。
 - **IPC 锁步**：`client/src/preload.js` 通过 `contextBridge.exposeInMainWorld('gptSet', ...)` 白名单暴露接口。增删改 IPC 通道时，同步更新 `preload.js`、`main.js`（`ipcMain.handle`）及 `renderer.js` 调用方。
-- **跨端协议一致**：远端账号 REST API、双凭证格式（完整 Cookie 包 / 单条 `SessionToken`）以及 NextAuth `> 3800` 字节 `.0/.1` 分片规则由三端共享——修改协议字段时必须同步核对：
+- **远端协议一致**：远端账号 REST API、双凭证格式（完整 Cookie 包 / 单条 `SessionToken`）以及 NextAuth `> 3800` 字节 `.0/.1` 分片规则由两端共享——修改协议字段时必须同步核对：
   - `remote-account-server/src/server.js` + `src/store.js`
   - `client/src/remote-auth.js`
-  - `android/app/src/main/java/com/xieguu/gptset/RemoteAccountApi.kt` + `CookieEngine.kt`
 - **原子持久化**：`client/` 与 `remote-account-server/` 的 JSON 配置均采用原子替换写入、BOM 容错读取与 `.bak` 损坏恢复；新增持久化文件时沿用同一模式。
 - **隔离与安全红线**：
   - 每个浏览器环境绑定独立 `persist:gpt-env-<id>` 分区；远端临时环境标记 `accountSource: 'remote'`，与本地账号列表隔离。
@@ -33,7 +32,7 @@
 
 ## 按需查阅指针（Context Pointers）
 
-- 修改 IPC 通道、`%APPDATA%` 存储文件、内置插件引擎、OAuth/Codex/远端同步、MCP 桥接或 Android 对齐逻辑 → 读取 [`docs/ai-reference.md`](docs/ai-reference.md)。
+- 修改 IPC 通道、`%APPDATA%` 存储文件、内置插件引擎、OAuth/Codex/远端同步、MCP 桥接或缓存清理逻辑 → 读取 [`docs/ai-reference.md`](docs/ai-reference.md)。
 - 新增或修改 `.plugin.json` 插件、商店源或 `window.__gptSetPlugin` 页面 SDK → 读取 [`docs/插件开发规范与接口文档.md`](docs/插件开发规范与接口文档.md)。
 
 ## 验证命令
@@ -52,7 +51,4 @@ npm test --prefix remote-account-server
 # 本地 MCP 语法检查 + 真实进程集成测试（需先 npm ci --prefix local-mcp-server）
 npm test --prefix local-mcp-server
 npm run test:integration --prefix client
-
-# Android Release 构建（改动 android/ 时）
-gradle -p android assembleRelease --no-daemon
 ```

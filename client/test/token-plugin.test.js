@@ -597,3 +597,32 @@ test('oauth-callback-helper opens authorize URLs per environment, outputs captur
     await fs.rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test('local-file-mcp builtin plugin is disabled by default and toggles cleanly', async () => {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gpt-set-local-mcp-plugin-'));
+  try {
+    const manager = new ImagePluginManager({
+      app: { getPath: () => tempRoot },
+      session: null,
+      getEnvironments: () => [],
+      getEnvironmentWindows: () => new Map(),
+      openEnvironment: async () => null,
+      getMainWindow: () => null,
+    });
+    await manager.load();
+
+    const plugin = manager.plugins.find((item) => item.id === 'local-file-mcp');
+    assert.ok(plugin, 'local-file-mcp builtin plugin should exist');
+    assert.equal(plugin.type, 'local-mcp');
+    assert.equal(plugin.installed, false);
+    assert.equal(manager.isLocalMcpInstalled(), false);
+
+    await manager.setPluginInstalled('local-file-mcp', true);
+    assert.equal(manager.isLocalMcpInstalled(), true);
+
+    await manager.setPluginInstalled('local-file-mcp', false);
+    assert.equal(manager.isLocalMcpInstalled(), false);
+  } finally {
+    await fs.rm(tempRoot, { recursive: true, force: true });
+  }
+});

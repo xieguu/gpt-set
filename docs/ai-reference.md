@@ -20,6 +20,7 @@
 | `client/src/region-align.js` | 多 GeoIP API 竞速识别与 Chromium CDP `Emulation` 原生时区/语言对齐（默认超时 `2800ms` 自动回退） |
 | `client/src/mcp-manager.js` | 本地多实例 MCP 子进程管理、`/health` 鉴权探活、Cloudflare Quick Tunnel 进程管理与扩展副本配置注入 |
 | `client/src/cookie-transfer.js` | 登录态 Cookie 包导入导出、严格 Schema 校验与失败回滚清理 |
+| `client/src/cache-cleaner.js` | 无损清理各环境可再生缓存与孤立 `Partitions` 目录（保留登录态） |
 
 ### 1.2 IPC 命名空间 (`client/src/preload.js`)
 
@@ -48,8 +49,8 @@
 
 ### 1.4 内置插件类型枚举 (`client/src/image-plugin.js`)
 
-共 11 种内置引擎 + 1 种自定义脚本引擎：
-`image-gen` | `image-bridge` | `region-align` | `js-console` | `token-export` | `oauth-callback` | `codex-auth-export` | `remote-auth` | `chat-broadcast` | `prompt-pipeline` | `session-inspect` | `custom-script`
+共 12 种内置引擎 + 1 种自定义脚本引擎：
+`image-gen` | `image-bridge` | `local-mcp` | `region-align` | `js-console` | `token-export` | `oauth-callback` | `codex-auth-export` | `remote-auth` | `chat-broadcast` | `prompt-pipeline` | `session-inspect` | `custom-script`
 
 ---
 
@@ -83,23 +84,11 @@
 
 ---
 
-## 4. Android 客户端 (`android/`)
-
-- **核心类**（`android/app/src/main/java/com/xieguu/gptset/`）：
-  - `MainActivity.kt`：本地/远端双标签管理 UI
-  - `ChatWebViewActivity.kt`：WebView 会话隔离切换（退出时回传最新 Cookie）
-  - `CookieEngine.kt`：清空 WebView 存储、注入完整 Cookie（含 `HttpOnly`）及 `>3800B` `SessionToken` 分片
-  - `RemoteAccountApi.kt`：与 `remote-account-server` 100% 互通的 REST 客户端
-  - `SecureLocalStore.kt`：`AndroidKeyStore` AES-256-GCM 本地加密存储
-  - `KeepChatGptInjector.kt`：移动端 KeepChatGPT 注入逻辑
-  - `Models.kt`：本地/远端账号数据模型
-
----
-
-## 5. 测试覆盖索引
+## 4. 测试覆盖索引
 
 | 测试位置 | 覆盖范围 |
 | :--- | :--- |
+| `client/test/cache-cleaner.test.js` | 浏览器缓存无损清理、孤立分区移除与登录态保留 |
 | `client/test/cookie-transfer.test.js` | Cookie 会话包格式校验、导入导出与回滚 |
 | `client/test/image-bridge.test.js` | 图片捕获队列、大小边界与重试策略 |
 | `client/test/keep-chatgpt.test.js` | KeepChatGPT 注入脚本与 DOM 选择器回归守卫 |

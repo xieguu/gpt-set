@@ -9,6 +9,7 @@ const { ImagePluginManager } = require('./image-plugin');
 const { KeepChatGptManager } = require('./keep-chatgpt');
 const { RegionAlignManager } = require('./region-align');
 const { RemoteAuthManager } = require('./remote-auth');
+const { cleanClientCaches } = require('./cache-cleaner');
 
 const DEFAULT_URL = 'https://chatgpt.com/';
 const USER_DATA_DIRECTORY = 'gpt-set-client';
@@ -772,6 +773,21 @@ function registerEnvironmentHandlers() {
     await browserSession.clearStorageData({ storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'serviceworkers', 'cache_storage', 'websql'] });
     await browserSession.clearCache();
   });
+  ipcMain.handle('environments:cleanCache', async () => {
+    assertEnvironmentConfig();
+    const openEnvironmentIds = [];
+    for (const [envId, windows] of environmentWindows.entries()) {
+      if (windows && [...windows].some((win) => !win.isDestroyed())) {
+        openEnvironmentIds.push(envId);
+      }
+    }
+    return cleanClientCaches({
+      userDataDir: app.getPath('userData'),
+      environments,
+      openEnvironmentIds,
+      clearSessionCache: (partition) => session.fromPartition(partition).clearCache(),
+    });
+  });
   ipcMain.handle('environments:delete', async (_event, id) => {
     const environment = findEnvironment(id);
     const nextEnvironments = environments.filter((item) => item.id !== environment.id);
@@ -929,12 +945,18 @@ function registerPluginHandlers() {
   });
   ipcMain.handle('plugin:setInstalled', async (_event, pluginId, installed) => {
     const updated = await imagePluginManager.setPluginInstalled(pluginId, installed);
+    if (!imagePluginManager.isLocalMcpInstalled()) {
+      await mcpManager?.stopAll().catch(() => {});
+    }
     await syncAllActiveImageBridges();
     await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
     return updated;
   });
   ipcMain.handle('plugin:deletePlugin', async (_event, pluginId) => {
     const removed = await imagePluginManager.deletePlugin(pluginId);
+    if (!imagePluginManager.isLocalMcpInstalled()) {
+      await mcpManager?.stopAll().catch(() => {});
+    }
     await syncAllActiveImageBridges();
     await regionAlignManager?.syncAllOpenWindows({ userAgent: chromiumUserAgent() });
     return removed;
@@ -1183,8 +1205,10 @@ if (!hasSingleInstanceLock) {
   registerRemoteAuthHandlers();
   createMainWindow();
   if (environmentsConfigError) dialog.showErrorBox('环境配置损坏', environmentsConfigError.message);
-  for (const instance of mcpManager.instances.filter((item) => item.autoStart)) {
-    mcpManager.start(instance.id).catch((error) => console.error(`自动启动 MCP「${instance.name}」失败:`, error));
+  if (imagePluginManager.isLocalMcpInstalled()) {
+    for (const instance of mcpManager.instances.filter((item) => item.autoStart)) {
+      mcpManager.start(instance.id).catch((error) => console.error(`自动启动 MCP「${instance.name}」失败:`, error));
+    }
   }
 
   if (process.env.GPT_SET_DEV_TASK_POLL === '1') {

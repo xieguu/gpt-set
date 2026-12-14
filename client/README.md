@@ -25,7 +25,7 @@ npm run dist:win
 输出文件：
 
 ```text
-dist\GPT-Set-0.4.2-win-x64.zip
+dist\GPT-Set-0.4.3-win-x64.zip
 dist\chatgpt-image-bridge-extension\
 ```
 

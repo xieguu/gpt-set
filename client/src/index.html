@@ -11,11 +11,12 @@
   <header>
     <div>
       <h1>GPT Set</h1>
-      <p>独立浏览器环境 · 多账号会话隔离 · 多 MCP 实例 · 可扩展插件市场</p>
+      <p>独立浏览器环境 · 多账号会话隔离 · 云端账号同步 · 可扩展插件市场</p>
     </div>
     <div class="header-actions">
       <button id="remote-login-shortcut" class="primary">☁️ 远端登录</button>
       <button id="export-tokens-shortcut" class="primary">🔑 导出 AccessToken</button>
+      <button id="clean-cache" class="secondary" title="清理所有环境的浏览器缓存并移除已删除环境的孤立分区，完整保留所有账号登录态">🧹 清理缓存</button>
       <button id="import" class="secondary">导入配置</button>
       <button id="export" class="secondary">导出配置</button>
       <button id="import-sessions" class="secondary">导入登录态</button>
@@ -31,7 +32,7 @@
           <button class="tab" data-filter="remote">☁️ 远端账号</button>
           <button class="tab" data-filter="archived">已归档 · 插件市场</button>
           <button class="tab" id="keep-chatgpt-tab">🛡️ KeepChatGPT 增强</button>
-          <button class="tab" id="mcp-address">MCP 地址</button>
+          <button class="tab" id="mcp-address" hidden>MCP 地址</button>
         </div>
         <input id="environment-search" type="search" placeholder="搜索环境、地址或代理" aria-label="搜索环境" />
       </div>
@@ -40,7 +41,7 @@
 
     <p id="notice" role="status" aria-live="polite"></p>
 
-    <section class="mcp-panel">
+    <section class="mcp-panel" hidden>
       <div>
         <strong>本地 MCP 服务</strong>
         <p id="mcp-summary">正在读取实例…</p>
@@ -156,6 +157,19 @@
             <button type="button" class="secondary" id="plugin-pick-dir">选择目录</button>
             <button type="button" class="secondary" id="plugin-open-dir">打开目录</button>
           </div>
+        </div>
+
+        <!-- 本地文件管理 MCP 服务插件工作台 -->
+        <div class="workbench-section" id="workbench-local-mcp-section" hidden>
+          <div class="section-title-row">
+            <strong>🔌 本地文件管理 MCP 服务控制</strong>
+            <div class="quick-select-actions">
+              <button type="button" class="secondary small" id="plugin-mcp-start-all">▶ 全部启动</button>
+              <button type="button" class="secondary small" id="plugin-mcp-stop-all">⏹ 全部停止</button>
+              <button type="button" class="primary small" id="plugin-mcp-open-manager">📂 打开 MCP 多实例管理</button>
+            </div>
+          </div>
+          <p id="plugin-local-mcp-status" class="muted" style="margin:6px 0 0;font-size:13px;">正在读取本地 MCP 实例状态…</p>
         </div>
 
         <!-- 可配置 IP 自动时区与区域对齐设置面板 -->

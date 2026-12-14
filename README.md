@@ -33,13 +33,6 @@
 
 ## 快速开始 🚀
 
-### 使用 Android APK 客户端
-
-从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-android.apk` 安装到 Android 8.0+ 手机，配置远端账号服务器地址与 `API_TOKEN` 即可在移动端免密连接服务器账号并支持退出自动回传最新 Cookie。源码与本机构建说明见 [android/README.md](android/README.md)。
-
-> [!WARNING]
-> **注意**：APK 使用云端账号时容易被风控，几小时后会被官方退出账号，需要重新登录。
-
 ### 使用 Windows 免安装 ZIP 版
 
 从 [Releases](https://github.com/xieguu/gpt-set/releases) 下载 `GPT-Set-*-win-x64.zip`，解压到一个长期保留的普通目录（例如 `D:\Apps\GPT-Set`），双击运行目录内的 `GPT Set.exe`。
@@ -151,10 +144,10 @@ npm test
 npm run dist:win
 ```
 
-产物位于 `client\dist\GPT-Set-0.4.2-win-x64.zip`。发布前可生成校验值：
+产物位于 `client\dist\GPT-Set-0.4.3-win-x64.zip`。发布前可生成校验值：
 
 ```powershell
-Get-FileHash .\client\dist\GPT-Set-0.4.2-win-x64.zip -Algorithm SHA256
+Get-FileHash .\client\dist\GPT-Set-0.4.3-win-x64.zip -Algorithm SHA256
 ```
 
 ## 项目结构 📁
@@ -171,7 +164,6 @@ client/                          Electron 桌面客户端主程序
   src/renderer.js / index.html   多视图工作台前端界面与交互逻辑
 local-mcp-server/                Streamable HTTP 本地文件 MCP 服务
 remote-account-server/           零依赖 AES-256-GCM 加密远端账号 API 服务（支持直接运行或 Docker 部署）
-android/                         原生 Kotlin Android 客户端（本地/远端双标签、Cookie 免密登录、KeepChatGPT 增强）
 chatgpt-image-bridge-extension/  ChatGPT 生成图片自动捕获浏览器扩展
 docs/插件开发规范与接口文档.md   插件包 Schema、内置引擎与 IPC/HTTP 接口规范
 docs/ai-reference.md             面向 AI 代理的深度子系统参考手册
@@ -212,7 +204,7 @@ npm test --prefix local-mcp-server
 npm run test:integration --prefix client
 ```
 
-单元测试（客户端 63 项 + 远端服务 1 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫、多格式 IP 地理接口解析与 CDP 原生时区/语言对齐，以及远端账号 API 静态加密存储、双凭证（完整 Cookie / SessionToken）拉取登录与关闭窗口自动回传。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
+单元测试（客户端 67 项 + 远端服务 1 项）覆盖 Cookie 会话包严格校验、MCP 并发状态刷新与进程清理、图片上传下载重试边界、Token 批量导出、图片桥接插件同步、JS 控制台求值、KeepChatGPT 注入与选择器回归守卫、多格式 IP 地理接口解析与 CDP 原生时区/语言对齐，以及远端账号 API 静态加密存储、双凭证（完整 Cookie / SessionToken）拉取登录与关闭窗口自动回传。集成测试使用临时目录与独立本地端口，结束后自动清理，不修改已有账号或实例配置。
 
 ## License
 

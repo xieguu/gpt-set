@@ -42,6 +42,20 @@ const BUILTIN_PLUGINS = [
     autoEnhance: false,
   },
   {
+    id: 'local-file-mcp',
+    name: '本地文件管理 MCP 服务',
+    icon: '🔌',
+    version: '0.4.3',
+    author: 'GPT Set 官方',
+    category: '本地服务',
+    type: 'local-mcp',
+    builtin: true,
+    installed: false,
+    description: '按需启停本地固定目录文件读写 MCP 服务（多实例并发、独立端口、Bearer Token 鉴权与 Cloudflare Quick Tunnel）。停用本插件时不会自动启动后台进程，主界面自动隐藏 MCP 面板与导航入口。',
+    defaultPrompt: '',
+    autoEnhance: false,
+  },
+  {
     id: 'ip-timezone-align',
     name: 'IP 自动时区与区域对齐',
     icon: '🌐',
@@ -694,7 +708,7 @@ function normalizePluginDefinition(input, existing = {}) {
   if (!input || typeof input !== 'object') throw new Error('插件配置格式无效。');
   const name = String(input.name || existing.name || '').trim();
   if (!name || name.length > 80) throw new Error('插件名称必须为 1–80 个字符。');
-  const allowedTypes = ['image-gen', 'image-bridge', 'region-align', 'remote-auth', 'js-console', 'oauth-callback', 'token-export', 'codex-auth-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
+  const allowedTypes = ['image-gen', 'image-bridge', 'local-mcp', 'region-align', 'remote-auth', 'js-console', 'oauth-callback', 'token-export', 'codex-auth-export', 'chat-broadcast', 'prompt-pipeline', 'session-inspect', 'custom-script'];
   const type = allowedTypes.includes(input.type) ? input.type : (existing.type || 'image-gen');
   const remoteConfig = (input.remoteConfig && typeof input.remoteConfig === 'object')
     ? input.remoteConfig
@@ -798,6 +812,10 @@ class ImagePluginManager {
 
   isImageBridgeInstalled() {
     return this.plugins.some((item) => item.type === 'image-bridge' && item.installed);
+  }
+
+  isLocalMcpInstalled() {
+    return this.plugins.some((item) => item.type === 'local-mcp' && item.installed);
   }
 
   isRegionAlignInstalled() {

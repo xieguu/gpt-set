@@ -442,12 +442,14 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
 
   const openBridgeExtBtn = document.querySelector('#workbench-open-bridge-ext');
   const dirSection = document.querySelector('#workbench-dir-section');
+  const localMcpSection = document.querySelector('#workbench-local-mcp-section');
   const regionSection = document.querySelector('#workbench-region-section');
   const remoteAuthSection = document.querySelector('#workbench-remote-auth-section');
   const consoleSection = document.querySelector('#workbench-console-section');
   const oauthSection = document.querySelector('#workbench-oauth-section');
   const gallerySection = document.querySelector('#workbench-gallery-section');
 
+  const isLocalMcp = plugin.type === 'local-mcp';
   const isJsConsole = plugin.type === 'js-console';
   const isOAuthCallback = plugin.type === 'oauth-callback';
   const isImageBridge = plugin.type === 'image-bridge';
@@ -460,12 +462,19 @@ function updateWorkbenchHeaderForPlugin(plugin, { syncPrompt = false } = {}) {
   const isPipeline = plugin.type === 'prompt-pipeline';
 
   if (openBridgeExtBtn) openBridgeExtBtn.hidden = !isImageBridge;
+  if (localMcpSection) localMcpSection.hidden = !isLocalMcp;
   if (consoleSection) consoleSection.hidden = !isJsConsole;
   if (oauthSection) oauthSection.hidden = !isOAuthCallback;
   if (regionSection) regionSection.hidden = !isRegionAlign;
   if (remoteAuthSection) remoteAuthSection.hidden = !isRemoteAuth;
-  if (dirSection) dirSection.hidden = isJsConsole || isOAuthCallback || isRegionAlign || isRemoteAuth;
-  if (gallerySection) gallerySection.hidden = isJsConsole;
+  if (dirSection) dirSection.hidden = isLocalMcp || isJsConsole || isOAuthCallback || isRegionAlign || isRemoteAuth;
+  if (gallerySection) gallerySection.hidden = isLocalMcp || isJsConsole;
+
+  if (isLocalMcp) {
+    renderLocalMcpPluginStatus();
+    if (promptSection) promptSection.hidden = true;
+    return;
+  }
 
   if (isRegionAlign) {
     renderRegionAlignForm();
@@ -871,6 +880,7 @@ async function refreshPluginState({ quiet = false, syncPrompt = false } = {}) {
       pluginGalleryItems = state.history;
     }
     renderPluginWorkbench({ syncPrompt });
+    syncLocalMcpVisibility();
   } catch (error) {
     if (!quiet) message(errorText(error), true);
   }
@@ -1094,6 +1104,7 @@ async function refreshMcpInstances({ quiet = false } = {}) {
       mcpInstances = Array.isArray(result) ? result : [];
       populateMcpOptions();
       renderMcpInstances();
+      renderLocalMcpPluginStatus();
       renderEnvironments();
     } catch (error) {
       if (!quiet) throw error;
@@ -1315,6 +1326,40 @@ async function performMcpAction(action, id) {
   }
 }
 
+function isLocalMcpInstalled() {
+  return plugins.some((item) => item.type === 'local-mcp' && item.installed);
+}
+
+function renderLocalMcpPluginStatus() {
+  const statusEl = document.querySelector('#plugin-local-mcp-status');
+  if (!statusEl) return;
+  const installed = isLocalMcpInstalled();
+  const running = mcpInstances.filter((item) => item.running).length;
+  const ports = mcpInstances.map((item) => `:${item.port}`).join('、');
+  if (!installed) {
+    statusEl.textContent = `当前插件未启用（已配置 ${mcpInstances.length} 个实例）。点击左侧「＋ 安装启用」后将开放主界面 MCP 管理入口。`;
+    return;
+  }
+  statusEl.textContent = mcpInstances.length
+    ? `插件已启用：共 ${mcpInstances.length} 个实例，运行中 ${running} 个（端口 ${ports}）。`
+    : '插件已启用：暂未创建本地 MCP 实例，可点击右侧「打开 MCP 多实例管理」新建。';
+}
+
+function syncLocalMcpVisibility() {
+  const installed = isLocalMcpInstalled();
+  const mcpTab = document.querySelector('#mcp-address');
+  if (mcpTab) mcpTab.hidden = !installed;
+  const mcpPanel = document.querySelector('.mcp-panel');
+  if (mcpPanel) {
+    mcpPanel.hidden = !installed || currentView !== 'environments' || filter === 'remote';
+  }
+  renderLocalMcpPluginStatus();
+  if (!installed && currentView === 'mcp') {
+    const activeTab = document.querySelector('.tab[data-filter="active"]');
+    if (activeTab) showEnvironmentView(activeTab);
+  }
+}
+
 function showEnvironmentView(tab) {
   currentView = 'environments';
   filter = tab.dataset.filter;
@@ -1324,9 +1369,9 @@ function showEnvironmentView(tab) {
   environmentSearch.placeholder = isRemote ? '搜索远端账号名称、邮箱、备注或地址' : '搜索环境、地址或代理';
   mcpPage.hidden = true;
   if (keepPage) keepPage.hidden = true;
-  document.querySelector('.mcp-panel').hidden = isRemote;
   document.querySelector('#add').hidden = isRemote;
   document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
+  syncLocalMcpVisibility();
   environmentRenderSignature = '';
   renderEnvironments();
   if (isArchived) refreshPluginState({ quiet: true });
@@ -3322,6 +3367,35 @@ document.querySelector('#export').onclick = async () => {
   }
 };
 
+document.querySelector('#clean-cache').onclick = async () => {
+  if (!confirm('确认清理所有环境的浏览器缓存及已删除环境的孤立分区目录？\n\n所有账号的 Cookie 与登录态将被完整保留。')) return;
+  const button = document.querySelector('#clean-cache');
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = '🧹 清理中…';
+  try {
+    const result = await window.gptSet.cleanCache();
+    const freedMb = ((Number(result?.freedBytes) || 0) / (1024 * 1024)).toFixed(1);
+    const afterMb = ((Number(result?.afterBytes) || 0) / (1024 * 1024)).toFixed(1);
+    const parts = [
+      `缓存清理完成：释放 ${freedMb} MB（当前剩余 ${afterMb} MB）`,
+      `已保留 ${result?.activePartitions ?? 0} 个活跃环境登录态`,
+    ];
+    if (result?.removedOrphanPartitions > 0) {
+      parts.push(`移除 ${result.removedOrphanPartitions} 个孤立分区`);
+    }
+    if (result?.skippedLockedCount > 0) {
+      parts.push(`跳过 ${result.skippedLockedCount} 个占用中文件（关闭对应窗口后可再次清理）`);
+    }
+    message(parts.join('，') + '。');
+  } catch (error) {
+    message(errorText(error), true);
+  } finally {
+    button.textContent = originalText;
+    button.disabled = false;
+  }
+};
+
 document.querySelector('#import-sessions').onclick = async () => {
   if (!confirm('登录态文件包含账号 Cookie。仅导入你信任且由 GPT Set 导出的文件；导入后会创建新的独立环境。继续？')) return;
   const button = document.querySelector('#import-sessions');
@@ -3363,6 +3437,29 @@ environmentSearch.addEventListener('input', () => {
 });
 document.querySelector('#mcp-address').onclick = () => showMcpPage().catch((error) => message(errorText(error), true));
 document.querySelector('#manage-mcp').onclick = () => showMcpPage().catch((error) => message(errorText(error), true));
+document.querySelector('#plugin-mcp-open-manager').onclick = async () => {
+  try {
+    if (!isLocalMcpInstalled()) {
+      await window.gptSet.setPluginInstalled('local-file-mcp', true);
+      await refreshPluginState({ quiet: true });
+    }
+    await showMcpPage();
+  } catch (error) {
+    message(errorText(error), true);
+  }
+};
+document.querySelector('#plugin-mcp-start-all').onclick = async () => {
+  try {
+    if (!isLocalMcpInstalled()) {
+      await window.gptSet.setPluginInstalled('local-file-mcp', true);
+      await refreshPluginState({ quiet: true });
+    }
+    await performAllMcp('start');
+  } catch (error) {
+    message(errorText(error), true);
+  }
+};
+document.querySelector('#plugin-mcp-stop-all').onclick = () => performAllMcp('stop');
 document.querySelector('#add-mcp').onclick = () => openMcpDialog();
 document.querySelector('#empty-add-mcp').onclick = () => openMcpDialog();
 document.querySelector('#start-all-mcp').onclick = () => performAllMcp('start');
@@ -3463,7 +3560,9 @@ refreshAll()
 
 setInterval(() => {
   if (!document.hidden) {
-    refreshMcpInstances({ quiet: true });
+    if (isLocalMcpInstalled()) {
+      refreshMcpInstances({ quiet: true });
+    }
     if (currentView === 'environments' && filter === 'archived') {
       refreshPluginState({ quiet: true });
     } else if (currentView === 'keep') {

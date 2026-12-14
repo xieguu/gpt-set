@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('gptSet', {
   setArchived: (id, archived) => ipcRenderer.invoke('environments:setArchived', id, archived),
   open: (id) => ipcRenderer.invoke('environments:open', id),
   wipe: (id) => ipcRenderer.invoke('environments:wipe', id),
+  cleanCache: () => ipcRenderer.invoke('environments:cleanCache'),
   remove: (id) => ipcRenderer.invoke('environments:delete', id),
   importConfig: () => ipcRenderer.invoke('environments:import'),
   exportConfig: () => ipcRenderer.invoke('environments:export'),
